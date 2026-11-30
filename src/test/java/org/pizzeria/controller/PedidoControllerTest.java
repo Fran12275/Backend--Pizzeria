@@ -52,6 +52,7 @@ class PedidoControllerTest {
     private ClienteController clienteController;
     private ProductoController productoController;
     private PedidoController pedidoController;
+    private Cliente cliente;   // Ana: finaliza o cancela su pedido pendiente
     private long clienteId;
     private long margaritaId;   // 8.50 € pequeña, 12.00 € grande
     private long aguaId;        // 1.50 €, solo pequeña
@@ -75,14 +76,14 @@ class PedidoControllerTest {
         aguaId = productoController.agregarProducto(
                 new Bebida(0, "Agua 50cl", Map.of(Size.PEQUENYA, new BigDecimal("1.50")))).getId();
 
-        Cliente cliente = clienteController.registrar(new Cliente(0, "12345678A", "Ana García",
+        cliente = clienteController.registrar(new Cliente(0, "12345678A", "Ana García",
                 "Calle Falsa 123", "600111222", "ana@test.com", "password123"));
         clienteId = cliente.getId();
     }
 
     /**
      * Pagable de prueba que solo registra la última cantidad cobrada,
-     * para poder comprobar que pagarPedido() llega a invocar el cobro real.
+     * para poder comprobar que finalizarPedido() llega a invocar el cobro real.
      * Hereda de PagoConTarjeta para que MySQL pueda guardarlo como TARJETA.
      */
     private static class PagableFalso extends PagoConTarjeta {
@@ -263,7 +264,7 @@ class PedidoControllerTest {
         @DisplayName("si el pedido anterior ya está pagado (FINALIZADO) se crea un pedido nuevo")
         void creaPedidoNuevoTrasPagarElAnterior() throws Exception {
             Pedido primero = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
-            pedidoController.pagarPedido(primero.getId(), new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
 
             Pedido segundo = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido();
 
@@ -410,7 +411,7 @@ class PedidoControllerTest {
         void pedidoPagadoNoDejaQuitarLineas() throws Exception {
             LineaPedido linea = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA);
             Pedido pedido = linea.getPedido();
-            pedidoController.pagarPedido(pedido.getId(), new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
 
             assertThrows(IllegalStateException.class, () -> pedidoController.quitarLineaPedido(pedido.getId(), linea.getId()));
             Pedido leido = pedidoController.buscarPorId(pedido.getId());
@@ -437,16 +438,16 @@ class PedidoControllerTest {
     }
 
     @Nested
-    @DisplayName("pagarPedido()")
-    class PagarPedido {
+    @DisplayName("finalizarPedido()")
+    class FinalizarPedido {
 
         @Test
         @DisplayName("cobra el importe total del pedido a través del método de pago")
         void pagaElImporteTotal() throws Exception {
-            Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 2, Size.PEQUENYA).getPedido(); // 17.0€
+            pedidoController.addLineaPedido(clienteId, margaritaId, 2, Size.PEQUENYA); // 17.0€
 
             PagableFalso pagable = new PagableFalso();
-            pedidoController.pagarPedido(pedido.getId(), pagable);
+            pedidoController.finalizarPedido(cliente, pagable);
 
             assertEquals(new BigDecimal("17.00"), pagable.cantidadCobrada);
         }
@@ -456,18 +457,32 @@ class PedidoControllerTest {
         void pedidoPagadoQuedaFinalizado() throws Exception {
             Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
 
-            pedidoController.pagarPedido(pedido.getId(), new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
 
             assertEquals(EstadoPedido.FINALIZADO, pedidoController.buscarPorId(pedido.getId()).getEstado());
+        }
+
+        @Test
+        @DisplayName("finaliza solo el pedido pendiente de ese cliente: el de otro cliente sigue PENDIENTE")
+        void finalizaSoloElPedidoDeEseCliente() throws Exception {
+            Cliente otro = clienteController.registrar(new Cliente(0, "87654321B", "Carlos Ruiz",
+                    "Calle Otra 456", "600333444", "carlos@test.com", "password456"));
+            long deAna = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
+            long deCarlos = pedidoController.addLineaPedido(otro.getId(), aguaId, 1, Size.PEQUENYA).getPedido().getId();
+
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
+
+            assertEquals(EstadoPedido.FINALIZADO, pedidoController.buscarPorId(deAna).getEstado());
+            assertEquals(EstadoPedido.PENDIENTE, pedidoController.buscarPorId(deCarlos).getEstado());
         }
 
         @Test
         @DisplayName("el método de pago queda guardado en MySQL: con tarjeta o en efectivo")
         void metodoDePagoQuedaGuardado() throws Exception {
             long conTarjeta = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(conTarjeta, new PagoConTarjeta());
+            pedidoController.finalizarPedido(cliente, new PagoConTarjeta());
             long enEfectivo = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(enEfectivo, new PagoEnEfectivo());
+            pedidoController.finalizarPedido(cliente, new PagoEnEfectivo());
 
             assertInstanceOf(PagoConTarjeta.class, pedidoController.buscarPorId(conTarjeta).getPagable());
             assertInstanceOf(PagoEnEfectivo.class, pedidoController.buscarPorId(enEfectivo).getPagable());
@@ -497,7 +512,7 @@ class PedidoControllerTest {
         @DisplayName("un pedido ya pagado no admite más líneas")
         void pedidoPagadoNoAdmiteLineas() throws Exception {
             long pedidoId = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(pedidoId, new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
             Pedido pagado = pedidoController.buscarPorId(pedidoId);
             LineaPedido extra = new LineaPedido(99, 1, new Bebida(0, "Cola", Map.of(Size.PEQUENYA, new BigDecimal("2.00"))), Size.PEQUENYA);
 
@@ -508,17 +523,28 @@ class PedidoControllerTest {
         @Test
         @DisplayName("lanza IllegalArgumentException si el método de pago es null")
         void rechazaMetodoPagoNull() throws Exception {
-            Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
+            pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA);
 
             assertThrows(IllegalArgumentException.class,
-                    () -> pedidoController.pagarPedido(pedido.getId(), null));
+                    () -> pedidoController.finalizarPedido(cliente, null));
         }
 
         @Test
-        @DisplayName("lanza PedidoNoEncontradoException si el pedido no existe")
-        void rechazaPedidoInexistente() {
-            assertThrows(PedidoNoEncontradoException.class,
-                    () -> pedidoController.pagarPedido(999, new PagableFalso()));
+        @DisplayName("lanza IllegalArgumentException si el cliente es null")
+        void rechazaClienteNull() {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> pedidoController.finalizarPedido(null, new PagableFalso()));
+
+            assertEquals("El cliente no puede ser null", error.getMessage());
+        }
+
+        @Test
+        @DisplayName("lanza PedidoNoEncontradoException si el cliente no tiene ningún pedido pendiente")
+        void rechazaClienteSinPedidoPendiente() {
+            PedidoNoEncontradoException error = assertThrows(PedidoNoEncontradoException.class,
+                    () -> pedidoController.finalizarPedido(cliente, new PagableFalso()));
+
+            assertEquals("El cliente ana@test.com no tiene ningún pedido pendiente", error.getMessage());
         }
 
         @Test
@@ -543,7 +569,7 @@ class PedidoControllerTest {
         void pedidoPendienteQuedaCancelado() throws Exception {
             Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
 
-            pedidoController.cancelarPedido(pedido.getId());
+            pedidoController.cancelarPedido(cliente);
 
             assertEquals(EstadoPedido.CANCELADO, pedidoController.buscarPorId(pedido.getId()).getEstado());
         }
@@ -552,14 +578,14 @@ class PedidoControllerTest {
         @DisplayName("un pedido cancelado no admite más líneas ni se puede pagar, y no se cobra nada")
         void pedidoCanceladoNoAdmiteLineasNiPago() throws Exception {
             long pedidoId = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.cancelarPedido(pedidoId);
+            pedidoController.cancelarPedido(cliente);
             Pedido cancelado = pedidoController.buscarPorId(pedidoId);
             PagableFalso pagable = new PagableFalso();
 
             assertThrows(IllegalStateException.class,
                     () -> cancelado.agregarLinea(new LineaPedido(99, 1, new Bebida(0, "Cola",
                             Map.of(Size.PEQUENYA, new BigDecimal("2.00"))), Size.PEQUENYA)));
-            assertThrows(IllegalStateException.class, () -> pedidoController.pagarPedido(pedidoId, pagable));
+            assertThrows(PedidoNoEncontradoException.class, () -> pedidoController.finalizarPedido(cliente, pagable));
             assertNull(pagable.cantidadCobrada);
         }
 
@@ -567,7 +593,7 @@ class PedidoControllerTest {
         @DisplayName("tras cancelar, la siguiente línea del cliente abre un pedido nuevo")
         void trasCancelarSeCreaPedidoNuevo() throws Exception {
             Pedido cancelado = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
-            pedidoController.cancelarPedido(cancelado.getId());
+            pedidoController.cancelarPedido(cliente);
 
             Pedido nuevo = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido();
 
@@ -576,19 +602,22 @@ class PedidoControllerTest {
         }
 
         @Test
-        @DisplayName("lanza IllegalStateException si el pedido ya estaba pagado, y sigue FINALIZADO")
+        @DisplayName("un pedido ya pagado no se cancela: deja de estar pendiente y sigue FINALIZADO")
         void rechazaCancelarPedidoPagado() throws Exception {
             Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
-            pedidoController.pagarPedido(pedido.getId(), new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
 
-            assertThrows(IllegalStateException.class, () -> pedidoController.cancelarPedido(pedido.getId()));
+            assertThrows(PedidoNoEncontradoException.class, () -> pedidoController.cancelarPedido(cliente));
             assertEquals(EstadoPedido.FINALIZADO, pedidoController.buscarPorId(pedido.getId()).getEstado());
         }
 
         @Test
-        @DisplayName("lanza PedidoNoEncontradoException si el pedido no existe")
-        void rechazaPedidoInexistente() {
-            assertThrows(PedidoNoEncontradoException.class, () -> pedidoController.cancelarPedido(999));
+        @DisplayName("lanza PedidoNoEncontradoException si el cliente no tiene ningún pedido pendiente")
+        void rechazaClienteSinPedidoPendiente() {
+            PedidoNoEncontradoException error = assertThrows(PedidoNoEncontradoException.class,
+                    () -> pedidoController.cancelarPedido(cliente));
+
+            assertEquals("El cliente ana@test.com no tiene ningún pedido pendiente", error.getMessage());
         }
     }
 
@@ -600,7 +629,7 @@ class PedidoControllerTest {
         @DisplayName("un pedido pagado pasa a ENTREGADO")
         void pedidoPagadoQuedaEntregado() throws Exception {
             long pedidoId = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(pedidoId, new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
 
             pedidoController.entregarPedido(pedidoId);
 
@@ -623,9 +652,9 @@ class PedidoControllerTest {
         @DisplayName("un pedido cancelado o ya entregado no se vuelve a entregar")
         void canceladoOEntregadoNoSeEntregan() throws Exception {
             long cancelado = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.cancelarPedido(cancelado);
+            pedidoController.cancelarPedido(cliente);
             long entregado = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(entregado, new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
             pedidoController.entregarPedido(entregado);
 
             assertThrows(IllegalStateException.class, () -> pedidoController.entregarPedido(cancelado));
@@ -660,7 +689,7 @@ class PedidoControllerTest {
         @DisplayName("borra un pedido cancelado")
         void borraPedidoCancelado() throws Exception {
             long pedidoId = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.cancelarPedido(pedidoId);
+            pedidoController.cancelarPedido(cliente);
 
             pedidoController.eliminarPedido(pedidoId);
 
@@ -671,9 +700,9 @@ class PedidoControllerTest {
         @DisplayName("un pedido pagado o entregado no se borra")
         void pedidoPagadoOEntregadoNoSeBorra() throws Exception {
             long pagado = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(pagado, new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
             long entregado = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(entregado, new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
             pedidoController.entregarPedido(entregado);
 
             IllegalStateException error = assertThrows(IllegalStateException.class,
@@ -725,8 +754,8 @@ class PedidoControllerTest {
             Cliente otro = clienteController.registrar(new Cliente(0, "87654321B", "Carlos Ruiz",
                     "Calle Otra 456", "600333444", "carlos@test.com", "password456"));
 
-            Pedido primero = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
-            pedidoController.pagarPedido(primero.getId(), new PagableFalso());
+            pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA);
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
             pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA);   // segundo pedido de Ana
             pedidoController.addLineaPedido(otro.getId(), aguaId, 1, Size.PEQUENYA); // pedido de Carlos
 
@@ -747,7 +776,7 @@ class PedidoControllerTest {
         @DisplayName("listarPorEstado devuelve solo los pedidos en ese estado")
         void listarPorEstadoDevuelveLosDeEseEstado() throws Exception {
             long pagado = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
-            pedidoController.pagarPedido(pagado, new PagableFalso());
+            pedidoController.finalizarPedido(cliente, new PagableFalso());
             long pendiente = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido().getId();
 
             assertEquals(List.of(pagado), pedidoController.listarPorEstado(EstadoPedido.FINALIZADO).stream().map(Pedido::getId).toList());
@@ -858,8 +887,8 @@ class PedidoControllerTest {
         @Test
         @DisplayName("el JSON no contiene pagable, ni producto ni pedido dentro de las lineas")
         void jsonSinCamposExcluidos() throws Exception {
-            Pedido creado = crearPedidoDeEjemplo();
-            pedidoController.pagarPedido(creado.getId(), new PagableFalso()); // pagado: aun asi, el Pagable no sale en el JSON
+            crearPedidoDeEjemplo();
+            pedidoController.finalizarPedido(cliente, new PagableFalso()); // pagado: aun asi, el Pagable no sale en el JSON
             pedidoController.exportarPedidos(fichero);
 
             JsonArray raiz = JsonParser.parseString(Files.readString(fichero)).getAsJsonArray();

@@ -51,7 +51,8 @@ public final class JdbcPedidoDao implements PedidoDao {
     private static final String SELECT_LINEAS =
             "SELECT id, pedido_id, producto_id, cantidad, size, precio_unitario FROM linea_pedido";
 
-    // Lo que se anade a las dos consultas para leer todos los pedidos, uno por id, los de un cliente o los de un estado
+    // Lo que se anade a las dos consultas para leer todos los pedidos, uno por id, los de un cliente, los de un estado
+    // o el pendiente de un cliente
     private record Filtro(String pedidos, String lineas) {
     }
 
@@ -63,6 +64,10 @@ public final class JdbcPedidoDao implements PedidoDao {
     private static final Filtro POR_ESTADO = new Filtro(
             " WHERE p.estado = ?",
             " WHERE pedido_id IN (SELECT id FROM pedido WHERE estado = ?)");
+    // 'PENDIENTE' es fijo, no lo escribe el usuario: puede ir en el SQL sin riesgo de inyeccion
+    private static final Filtro PENDIENTE_POR_CLIENTE = new Filtro(
+            " WHERE p.cliente_id = ? AND p.estado = 'PENDIENTE'",
+            " WHERE pedido_id IN (SELECT id FROM pedido WHERE cliente_id = ? AND estado = 'PENDIENTE')");
 
     // Los productos de las lineas los lee su propio DAO
     private final ProductoDao productoDao = JdbcProductoDao.getInstance();
@@ -97,6 +102,11 @@ public final class JdbcPedidoDao implements PedidoDao {
     @Override
     public List<Pedido> findAll() throws SQLException {
         return buscar(TODOS);
+    }
+
+    @Override
+    public Optional<Pedido> findPendienteByCliente(long clienteId) throws SQLException {
+        return buscar(PENDIENTE_POR_CLIENTE, clienteId).stream().findFirst();
     }
 
     @Override

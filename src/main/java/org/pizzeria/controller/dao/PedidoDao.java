@@ -6,10 +6,14 @@ import org.pizzeria.model.pedido.Pedido;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Optional;
 
 public interface PedidoDao extends Dao<Pedido> {
 
     List<Pedido> findByCliente(long clienteId) throws SQLException;
+
+    // El unico pedido PENDIENTE del cliente: Optional vacio si no tiene ninguno
+    Optional<Pedido> findPendienteByCliente(long clienteId) throws SQLException;
 
     List<Pedido> findByEstado(EstadoPedido estado) throws SQLException;
 

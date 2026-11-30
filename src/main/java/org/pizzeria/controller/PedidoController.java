@@ -53,10 +53,19 @@ public class PedidoController {
         return linea;
     }
 
+    // El filtro lo hace MySQL: solo se lee el pedido pendiente, no todos los del cliente
     private Optional<Pedido> buscarPedidoPendiente(Cliente cliente) throws SQLException {
-        return pedidoDao.findByCliente(cliente.getId()).stream()
-                .filter(p -> p.getEstado() == EstadoPedido.PENDIENTE)
-                .findFirst();
+        return pedidoDao.findPendienteByCliente(cliente.getId());
+    }
+
+    // Finalizar y cancelar necesitan el unico pedido pendiente que deberia tener el cliente: si no lo hay, no hay nada que hacer
+    private Pedido obtenerPedidoPendiente(Cliente cliente) throws PedidoNoEncontradoException, SQLException {
+        if (cliente == null) {
+            throw new IllegalArgumentException("El cliente no puede ser null");
+        }
+        return buscarPedidoPendiente(cliente)
+                .orElseThrow(() -> new PedidoNoEncontradoException(
+                        "El cliente " + cliente.getEmail() + " no tiene ningún pedido pendiente"));
     }
 
     // Un pedido nuevo se guarda con su primera linea, en la misma transaccion: nunca queda un pedido vacio
@@ -98,15 +107,16 @@ public class PedidoController {
         pedidoDao.removeLinea(pedido, linea);
     }
 
-    // Finalizar: se cobra y pasa a FINALIZADO
-    public void pagarPedido(long pedidoId, Pagable metodoPago) throws PedidoNoEncontradoException, SQLException {
-        Pedido pedido = buscarPorId(pedidoId);
+    // Finalizar: se busca el pedido pendiente del cliente, se cobra y pasa a FINALIZADO con su metodo de pago
+    public void finalizarPedido(Cliente cliente, Pagable metodoPago) throws PedidoNoEncontradoException, SQLException {
+        Pedido pedido = obtenerPedidoPendiente(cliente);
         pedido.pagar(metodoPago);
         pedidoDao.update(pedido);
     }
 
-    public void cancelarPedido(long pedidoId) throws PedidoNoEncontradoException, SQLException {
-        Pedido pedido = buscarPorId(pedidoId);
+    // Cancelar: se busca el pedido pendiente del cliente y pasa a CANCELADO
+    public void cancelarPedido(Cliente cliente) throws PedidoNoEncontradoException, SQLException {
+        Pedido pedido = obtenerPedidoPendiente(cliente);
         pedido.cancelar();
         pedidoDao.update(pedido);
     }
