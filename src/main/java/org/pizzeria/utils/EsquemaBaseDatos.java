@@ -81,12 +81,41 @@ public final class EsquemaBaseDatos {
                 FOREIGN KEY (ingrediente_id) REFERENCES ingrediente (id) ON UPDATE CASCADE ON DELETE RESTRICT
             )""";
 
+    // Si no se indica, el estado es PENDIENTE (DEFAULT). DATETIME(3) guarda tambien los milisegundos de la fecha.
+    // Un cliente con pedidos no se puede borrar (ON DELETE RESTRICT): sus pedidos son el historial
+    private static final String CREAR_PEDIDO = """
+            CREATE TABLE IF NOT EXISTS pedido (
+                id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                fecha DATETIME(3) NOT NULL,
+                estado ENUM('PENDIENTE', 'FINALIZADO', 'ENTREGADO', 'CANCELADO') NOT NULL DEFAULT 'PENDIENTE',
+                precio_total DECIMAL(10, 2) NOT NULL DEFAULT 0 CHECK (precio_total >= 0),
+                cliente_id BIGINT NOT NULL,
+                FOREIGN KEY (cliente_id) REFERENCES cliente (id) ON UPDATE CASCADE ON DELETE RESTRICT
+            )""";
+
+    // Tamano (NULL en la pasta) y precio son los del momento de pedirla: se copian, no apuntan a configuracion.
+    // Al borrar el pedido se borran sus lineas; un producto que ya se ha pedido no se puede borrar (RESTRICT)
+    private static final String CREAR_LINEA_PEDIDO = """
+            CREATE TABLE IF NOT EXISTS linea_pedido (
+                id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                pedido_id BIGINT NOT NULL,
+                producto_id BIGINT NOT NULL,
+                cantidad INT NOT NULL CHECK (cantidad > 0),
+                size ENUM('PEQUENYA', 'MEDIANA', 'GRANDE') NULL,
+                precio_unitario DECIMAL(10, 2) NOT NULL CHECK (precio_unitario > 0),
+                FOREIGN KEY (pedido_id) REFERENCES pedido (id) ON UPDATE CASCADE ON DELETE CASCADE,
+                FOREIGN KEY (producto_id) REFERENCES producto (id) ON UPDATE CASCADE ON DELETE RESTRICT
+            )""";
+
     // Se crean en este orden: cada tabla despues de las tablas a las que apuntan sus claves foraneas
     private static final List<String> CREAR_TABLAS = List.of(CREAR_CLIENTE, CREAR_INGREDIENTE, CREAR_PRODUCTO,
-            CREAR_PIZZA, CREAR_PASTA, CREAR_BEBIDA, CREAR_CONFIGURACION, CREAR_PRODUCTO_INGREDIENTE);
+            CREAR_PIZZA, CREAR_PASTA, CREAR_BEBIDA, CREAR_CONFIGURACION, CREAR_PRODUCTO_INGREDIENTE,
+            CREAR_PEDIDO, CREAR_LINEA_PEDIDO);
 
     // Se borran en el orden contrario: primero las tablas que apuntan a otras
     private static final List<String> BORRAR_TABLAS = List.of(
+            "DROP TABLE IF EXISTS linea_pedido",
+            "DROP TABLE IF EXISTS pedido",
             "DROP TABLE IF EXISTS producto_ingrediente",
             "DROP TABLE IF EXISTS configuracion",
             "DROP TABLE IF EXISTS bebida",

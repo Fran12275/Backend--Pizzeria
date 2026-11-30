@@ -31,6 +31,16 @@ public class Pedido {
         this.cliente = Objects.requireNonNull(cliente, "El cliente no puede ser null");
     }
 
+    // Para leer un pedido ya guardado: con el estado, el total y las lineas que tiene en la base de datos
+    public Pedido(long id, Date fecha, Cliente cliente, EstadoPedido estado, BigDecimal precioTotal,
+                  List<LineaPedido> lineas) {
+        this(id, fecha, cliente);
+        this.estado = Objects.requireNonNull(estado, "El estado no puede ser null");
+        this.precioTotal = Objects.requireNonNull(precioTotal, "El precio total no puede ser null");
+        this.lineas.addAll(Objects.requireNonNull(lineas, "La lista de líneas no puede ser null"));
+        reenlazarLineas();
+    }
+
     // La linea ya trae su precio (el del tamano elegido): el pedido solo suma su subtotal al total
     public void agregarLinea(LineaPedido linea) {
         if (linea == null) {
@@ -81,6 +91,21 @@ public class Pedido {
         this.estado = EstadoPedido.CANCELADO;
     }
 
+    // Solo se entrega un pedido pagado: ni uno pendiente, ni uno cancelado, ni uno ya entregado
+    public void entregar() {
+        if (estado != EstadoPedido.FINALIZADO) {
+            throw new IllegalStateException("El pedido " + id + " está " + estado + ": solo se entrega un pedido pagado");
+        }
+        this.estado = EstadoPedido.ENTREGADO;
+    }
+
+    // Un pedido pagado o entregado es un cobro hecho y se conserva: solo se borran los pendientes o cancelados
+    public void comprobarQueSePuedeBorrar() {
+        if (estado == EstadoPedido.FINALIZADO || estado == EstadoPedido.ENTREGADO) {
+            throw new IllegalStateException("El pedido " + id + " está " + estado + ": un pedido pagado o entregado no se borra");
+        }
+    }
+
     private void comprobarQueEstaPendiente() {
         if (estado != EstadoPedido.PENDIENTE) {
             throw new IllegalStateException("El pedido " + id + " ya no está pendiente");
@@ -122,6 +147,14 @@ public class Pedido {
 
     public long getId() {
         return id;
+    }
+
+    // El id lo genera MySQL al guardar el pedido y solo se pone una vez
+    public void setId(long id) {
+        if (this.id != 0) {
+            throw new IllegalStateException("El pedido ya tiene el id " + this.id);
+        }
+        this.id = id;
     }
 
     public Date getFecha() {

@@ -2,6 +2,7 @@ package org.pizzeria.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.pizzeria.exception.ProductoEnUsoException;
 import org.pizzeria.exception.ProductoNoEncontradoException;
 import org.pizzeria.exception.ProductoYaExisteException;
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pizzeria.model.Cliente;
 import org.pizzeria.model.product.Bebida;
 import org.pizzeria.model.product.Ingrediente;
 import org.pizzeria.model.product.Pasta;
@@ -440,6 +442,22 @@ class ProductoControllerTest {
             assertEquals(List.of(tomate, queso), ingredienteController.listarTodos());
             ingredienteController.eliminar(tomate.getId());
             assertEquals(List.of(queso), ingredienteController.listarTodos());
+        }
+
+        @Test
+        @DisplayName("lanza ProductoEnUsoException si el producto ya se ha pedido, y no lo borra")
+        void rechazaProductoYaPedido() throws Exception {
+            long aguaId = productoController.agregarProducto(bebida("Agua", 1.5)).getId();
+            ClienteController clienteController = new ClienteController();
+            Cliente ana = clienteController.registrar(new Cliente(0, "12345678A", "Ana García",
+                    "Calle Falsa 123", "600111222", "ana@test.com", "password123"));
+            new PedidoController(clienteController, productoController).addLineaPedido(ana.getId(), aguaId, 1, Size.PEQUENYA);
+
+            ProductoEnUsoException error = assertThrows(ProductoEnUsoException.class,
+                    () -> productoController.eliminarProducto(aguaId));
+
+            assertEquals("El producto Agua ya se ha pedido y no se puede borrar", error.getMessage());
+            assertEquals("Agua", productoController.buscarPorId(aguaId).getNombre());
         }
 
         @Test

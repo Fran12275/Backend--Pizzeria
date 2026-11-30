@@ -26,13 +26,29 @@ public class LineaPedido {
     // En la pasta el tamano es null. Si el producto no se vende en ese tamano, la linea no se crea
     public LineaPedido(long id, int cantidad, Producto producto, Size size) {
         this.producto = Objects.requireNonNull(producto, "El producto no puede ser null");
+        this.cantidad = validarCantidad(cantidad);
+        this.precioUnitario = producto.getPrecio(size);
+        this.size = size;
+        this.id = id;
+    }
+
+    // Para leer una linea ya guardada: su precio es el que se guardo al pedirla, no se vuelve a calcular
+    public LineaPedido(long id, int cantidad, Producto producto, Size size, BigDecimal precioUnitario) {
+        this.producto = Objects.requireNonNull(producto, "El producto no puede ser null");
+        this.cantidad = validarCantidad(cantidad);
+        if (precioUnitario == null || precioUnitario.signum() <= 0) {
+            throw new IllegalArgumentException("El precio unitario debe ser mayor que 0");
+        }
+        this.precioUnitario = precioUnitario;
+        this.size = size;
+        this.id = id;
+    }
+
+    private static int validarCantidad(int cantidad) {
         if (cantidad <= 0) {
             throw new IllegalArgumentException("La cantidad debe ser mayor que 0");
         }
-        this.precioUnitario = producto.getPrecio(size);
-        this.size = size;
-        this.cantidad = cantidad;
-        this.id = id;
+        return cantidad;
     }
 
     // Gson crea la linea sin pasar por el constructor: al importar se comprueba que sus datos sean validos
@@ -46,6 +62,14 @@ public class LineaPedido {
     void setPedido(Pedido pedido) {this.pedido = pedido;}
 
     public long getId() {return id;}
+
+    // El id lo genera MySQL al guardar la linea y solo se pone una vez
+    public void setId(long id) {
+        if (this.id != 0) {
+            throw new IllegalStateException("La línea ya tiene el id " + this.id);
+        }
+        this.id = id;
+    }
 
     public int getCantidad() {return cantidad;}
 

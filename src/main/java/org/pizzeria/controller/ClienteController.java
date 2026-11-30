@@ -2,6 +2,7 @@ package org.pizzeria.controller;
 
 import org.pizzeria.controller.dao.ClienteDao;
 import org.pizzeria.controller.dao.impl.JdbcClienteDao;
+import org.pizzeria.exception.ClienteConPedidosException;
 import org.pizzeria.exception.ClienteNoEncontradoException;
 import org.pizzeria.exception.ClienteYaExisteException;
 import org.pizzeria.exception.CredencialesInvalidasException;
@@ -54,8 +55,13 @@ public class ClienteController {
         clienteDao.update(cliente);
     }
 
-    public void eliminar(long id) throws ClienteNoEncontradoException, SQLException {
-        buscarPorId(id);
+    // Un cliente con pedidos no se borra: son el historial (en MySQL tambien lo impide el ON DELETE RESTRICT)
+    public void eliminar(long id) throws ClienteNoEncontradoException, ClienteConPedidosException, SQLException {
+        Cliente cliente = buscarPorId(id);
+        if (clienteDao.tienePedidos(id)) {
+            throw new ClienteConPedidosException("El cliente " + cliente.getEmail()
+                    + " tiene pedidos y no se puede borrar");
+        }
         clienteDao.delete(id);
     }
 

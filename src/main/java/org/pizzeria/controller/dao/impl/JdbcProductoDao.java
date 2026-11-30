@@ -45,6 +45,8 @@ public final class JdbcProductoDao implements ProductoDao {
     private static final String DELETE_INGREDIENTES = "DELETE FROM producto_ingrediente WHERE producto_id = ?";
     // Con la fila de producto se borran tambien su fila de pizza, pasta o bebida, sus tamanos y sus ingredientes (CASCADE)
     private static final String DELETE = "DELETE FROM producto WHERE id = ?";
+    // Basta con encontrar una linea de pedido: LIMIT 1 para no seguir buscando
+    private static final String SELECT_EN_USO = "SELECT 1 FROM linea_pedido WHERE producto_id = ? LIMIT 1";
 
     // Sin columna tipo: la subtabla que tiene fila (LEFT JOIN) dice si es pizza, pasta o bebida
     private static final String SELECT_PRODUCTOS = """
@@ -117,6 +119,17 @@ public final class JdbcProductoDao implements ProductoDao {
     public List<Ingrediente> findIngredientesByProducto(long productoId) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection()) {
             return List.copyOf(leerIngredientes(conn, POR_ID, productoId).getOrDefault(productoId, List.of()));
+        }
+    }
+
+    @Override
+    public boolean estaEnUso(long id) throws SQLException {
+        try (Connection conn = DatabaseConf.getConnection();
+             PreparedStatement ps = conn.prepareStatement(SELECT_EN_USO)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
         }
     }
 

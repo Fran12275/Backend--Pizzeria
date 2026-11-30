@@ -13,4 +13,7 @@ public interface ProductoDao extends Dao<Producto> {
 
     // Los ingredientes de un producto, leidos en una sola consulta (JOIN con ingrediente)
     List<Ingrediente> findIngredientesByProducto(long productoId) throws SQLException;
+
+    // true si el producto esta en alguna linea de pedido
+    boolean estaEnUso(long id) throws SQLException;
 }

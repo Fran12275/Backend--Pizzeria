@@ -1,5 +1,6 @@
 package org.pizzeria.controller;
 
+import org.pizzeria.exception.ClienteConPedidosException;
 import org.pizzeria.exception.ClienteNoEncontradoException;
 import org.pizzeria.exception.ClienteYaExisteException;
 import org.pizzeria.exception.CredencialesInvalidasException;
@@ -8,11 +9,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.pizzeria.model.Cliente;
+import org.pizzeria.model.product.Bebida;
+import org.pizzeria.model.product.Size;
 import org.pizzeria.utils.EsquemaBaseDatos;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -378,7 +383,7 @@ class ClienteControllerTest {
 
         @Test
         @DisplayName("borra el cliente de la base de datos y no toca a los demás")
-        void eliminaSoloEseCliente() throws ClienteYaExisteException, ClienteNoEncontradoException, SQLException {
+        void eliminaSoloEseCliente() throws Exception {
             Cliente ana = clienteController.registrar(clienteValido("ana@test.com"));
             Cliente carlos = clienteController.registrar(clienteValido("carlos@test.com"));
 
@@ -386,6 +391,22 @@ class ClienteControllerTest {
 
             assertThrows(ClienteNoEncontradoException.class, () -> clienteController.buscarPorId(ana.getId()));
             assertEquals(List.of(carlos), clienteController.listarTodos());
+        }
+
+        @Test
+        @DisplayName("lanza ClienteConPedidosException si el cliente tiene pedidos, y no lo borra")
+        void rechazaClienteConPedidos() throws Exception {
+            Cliente ana = clienteController.registrar(clienteValido("ana@test.com"));
+            ProductoController productoController = new ProductoController();
+            long aguaId = productoController.agregarProducto(
+                    new Bebida(0, "Agua", Map.of(Size.PEQUENYA, new BigDecimal("1.50")))).getId();
+            new PedidoController(clienteController, productoController).addLineaPedido(ana.getId(), aguaId, 1, Size.PEQUENYA);
+
+            ClienteConPedidosException error = assertThrows(ClienteConPedidosException.class,
+                    () -> clienteController.eliminar(ana.getId()));
+
+            assertEquals("El cliente ana@test.com tiene pedidos y no se puede borrar", error.getMessage());
+            assertEquals(ana, clienteController.buscarPorId(ana.getId()));
         }
 
         @Test

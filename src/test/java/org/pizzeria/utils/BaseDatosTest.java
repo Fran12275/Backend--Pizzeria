@@ -84,6 +84,15 @@ class BaseDatosTest {
         ejecutarSql("INSERT INTO producto_ingrediente (producto_id, ingrediente_id) VALUES (1, 1)");
     }
 
+    // Ana (id 1) tiene un pedido (id 1) con 2 margaritas medianas. Sin estado ni total: los pone MySQL por defecto
+    private static void insertarPedidoDeEjemplo() throws SQLException {
+        insertarPizzaDeEjemplo();
+        insertarCliente("11111111A", "Ana García", "ana@test.com", "password123");
+        ejecutarSql("INSERT INTO pedido (fecha, cliente_id) VALUES (NOW(), 1)");
+        ejecutarSql("INSERT INTO linea_pedido (pedido_id, producto_id, cantidad, size, precio_unitario) "
+                + "VALUES (1, 1, 2, 'MEDIANA', 8.50)");
+    }
+
     private static int contarFilas(String sql) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
@@ -281,6 +290,54 @@ class BaseDatosTest {
             assertThrows(SQLIntegrityConstraintViolationException.class,
                     () -> ejecutarSql("INSERT INTO pasta (id, precio) VALUES (99, 9.00)"));
             assertEquals(1, contarFilas("SELECT COUNT(*) FROM pizza WHERE vegano = FALSE"));
+        }
+    }
+
+    @Nested
+    @DisplayName("Tablas de pedidos")
+    class TablasDePedidos {
+
+        @Test
+        @DisplayName("si no se indican, el estado es PENDIENTE y el total 0 (DEFAULT)")
+        void estadoPendientePorDefecto() throws SQLException {
+            insertarPedidoDeEjemplo();
+
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM pedido WHERE estado = 'PENDIENTE' AND precio_total = 0"));
+        }
+
+        @Test
+        @DisplayName("borrar un pedido borra sus líneas en cascada")
+        void borrarPedidoBorraSusLineas() throws SQLException {
+            insertarPedidoDeEjemplo();
+
+            ejecutarSql("DELETE FROM pedido WHERE id = 1");
+
+            assertEquals(0, contarFilas("SELECT COUNT(*) FROM linea_pedido"));
+        }
+
+        @Test
+        @DisplayName("no se puede borrar un cliente con pedidos ni un producto que ya se ha pedido (ON DELETE RESTRICT)")
+        void clienteYProductoPedidosNoSeBorran() throws SQLException {
+            insertarPedidoDeEjemplo();
+
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> ejecutarSql("DELETE FROM cliente WHERE id = 1"));
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> ejecutarSql("DELETE FROM producto WHERE id = 1"));
+            assertEquals(1, contarClientes());
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM producto"));
+        }
+
+        @Test
+        @DisplayName("una línea necesita una cantidad mayor que 0 y el estado tiene que ser uno de los cuatro")
+        void cantidadYEstadoValidos() throws SQLException {
+            insertarPedidoDeEjemplo();
+
+            SQLException errorCantidad = assertThrows(SQLException.class, () -> ejecutarSql(
+                    "INSERT INTO linea_pedido (pedido_id, producto_id, cantidad, precio_unitario) VALUES (1, 1, 0, 8.50)"));
+            assertThrows(SQLException.class, () -> ejecutarSql("UPDATE pedido SET estado = 'PERDIDO' WHERE id = 1"));
+
+            assertTrue(errorCantidad.getMessage().startsWith("Check constraint"));
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM linea_pedido"));
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM pedido WHERE estado = 'PENDIENTE'"));
         }
     }
 }

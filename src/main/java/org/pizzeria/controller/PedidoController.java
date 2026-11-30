@@ -1,5 +1,7 @@
 package org.pizzeria.controller;
 
+import org.pizzeria.controller.dao.PedidoDao;
+import org.pizzeria.controller.dao.impl.JdbcPedidoDao;
 import org.pizzeria.exception.ClienteNoEncontradoException;
 import org.pizzeria.exception.LineaPedidoNoEncontradaException;
 import org.pizzeria.exception.PedidoNoEncontradoException;
@@ -16,16 +18,13 @@ import org.pizzeria.utils.PedidoGsonUtils;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 
+// Cada operacion lee el pedido de MySQL, lo cambia con sus reglas (Pedido) y guarda el cambio con el DAO
 public class PedidoController {
-    private final List<Pedido> pedidos = new ArrayList<>();
-    private final AtomicLong secuenciaPedidoId = new AtomicLong(1);
-    private final AtomicLong secuenciaLineaId = new AtomicLong(1);
+    private final PedidoDao pedidoDao = JdbcPedidoDao.getInstance();
 
     private final ClienteController clienteController;
     private final ProductoController productoController;
@@ -41,64 +40,88 @@ public class PedidoController {
         if (cantidad <= 0) { throw new IllegalArgumentException("La cantidad debe ser mayor que 0");}
         Cliente cliente = clienteController.buscarPorId(clienteId);
         Producto producto = productoController.buscarPorId(productoId);
+        // Primero la linea: si el tamano no vale, falla aqui y no se toca ningun pedido
+        LineaPedido linea = new LineaPedido(0, cantidad, producto, size);
 
-        Pedido pedido = buscarPedidoPendiente(cliente)
-                .orElseGet(() -> crearPedido(cliente));
-
-        LineaPedido linea = new LineaPedido(secuenciaLineaId.getAndIncrement(), cantidad, producto, size);
-        pedido.agregarLinea(linea);
-        guardarSiEsNuevo(pedido);
+        Optional<Pedido> pendiente = buscarPedidoPendiente(cliente);
+        if (pendiente.isPresent()) {
+            pendiente.get().agregarLinea(linea);
+            pedidoDao.addLinea(pendiente.get(), linea);
+        } else {
+            guardarPedidoNuevo(cliente, linea);
+        }
         return linea;
     }
-    private Optional<Pedido> buscarPedidoPendiente(Cliente cliente){
-        return pedidos.stream()
-                .filter(p -> p.getCliente().equals(cliente))
+
+    private Optional<Pedido> buscarPedidoPendiente(Cliente cliente) throws SQLException {
+        return pedidoDao.findByCliente(cliente.getId()).stream()
                 .filter(p -> p.getEstado() == EstadoPedido.PENDIENTE)
                 .findFirst();
     }
-    private Pedido crearPedido(Cliente cliente){
-        return new Pedido(secuenciaPedidoId.getAndIncrement(), new Date(), cliente);
+
+    // Un pedido nuevo se guarda con su primera linea, en la misma transaccion: nunca queda un pedido vacio
+    private void guardarPedidoNuevo(Cliente cliente, LineaPedido linea) throws SQLException {
+        Pedido pedido = new Pedido(0, new Date(), cliente);
+        pedido.agregarLinea(linea);
+        pedidoDao.save(pedido);
     }
-    // Un pedido nuevo solo se guarda cuando ya tiene su primera linea: si el tamano no valia, no queda un pedido vacio
-    private void guardarSiEsNuevo(Pedido pedido){
-        if (!pedidos.contains(pedido)) {
-            pedidos.add(pedido);
-        }
-    }
-    public Pedido buscarPorId(long id) throws PedidoNoEncontradoException {
-        return pedidos.stream()
-                .filter(p ->p.getId() == id)
-                .findFirst()
+
+    public Pedido buscarPorId(long id) throws PedidoNoEncontradoException, SQLException {
+        return pedidoDao.findById(id)
                 .orElseThrow(() -> new PedidoNoEncontradoException("No existe ningún pedido con id " + id));
     }
 
     public List<Pedido> listarPorCliente(long clienteId) throws ClienteNoEncontradoException, SQLException{
-        Cliente cliente = clienteController.buscarPorId(clienteId);
-        return pedidos.stream()
-                .filter(p -> p.getCliente().equals(cliente))
-                .toList();
+        clienteController.buscarPorId(clienteId);
+        return pedidoDao.findByCliente(clienteId);
     }
 
-    public List<Pedido> listarTodos() { return List.copyOf(pedidos);}
+    public List<Pedido> listarPorEstado(EstadoPedido estado) throws SQLException {
+        return pedidoDao.findByEstado(estado);
+    }
+
+    public List<LineaPedido> listarLineas(long pedidoId) throws PedidoNoEncontradoException, SQLException {
+        buscarPorId(pedidoId);
+        return pedidoDao.findLineasByPedido(pedidoId);
+    }
+
+    public List<Pedido> listarTodos() throws SQLException { return pedidoDao.findAll();}
 
     // Quitar del carrito: solo en un pedido pendiente, y su subtotal se resta del total
     public void quitarLineaPedido(long pedidoId, long lineaId)
-            throws PedidoNoEncontradoException, LineaPedidoNoEncontradaException {
+            throws PedidoNoEncontradoException, LineaPedidoNoEncontradaException, SQLException {
         Pedido pedido = buscarPorId(pedidoId);
         LineaPedido linea = pedido.buscarLinea(lineaId)
                 .orElseThrow(() -> new LineaPedidoNoEncontradaException(
                         "El pedido " + pedidoId + " no tiene ninguna línea con id " + lineaId));
         pedido.quitarLinea(linea);
+        pedidoDao.removeLinea(pedido, linea);
     }
 
-    public void pagarPedido(long pedidoId, Pagable metodoPago) throws PedidoNoEncontradoException {
+    // Finalizar: se cobra y pasa a FINALIZADO
+    public void pagarPedido(long pedidoId, Pagable metodoPago) throws PedidoNoEncontradoException, SQLException {
         Pedido pedido = buscarPorId(pedidoId);
         pedido.pagar(metodoPago);
+        pedidoDao.update(pedido);
     }
 
-    public void cancelarPedido(long pedidoId) throws PedidoNoEncontradoException {
+    public void cancelarPedido(long pedidoId) throws PedidoNoEncontradoException, SQLException {
         Pedido pedido = buscarPorId(pedidoId);
         pedido.cancelar();
+        pedidoDao.update(pedido);
+    }
+
+    public void entregarPedido(long pedidoId) throws PedidoNoEncontradoException, SQLException {
+        Pedido pedido = buscarPorId(pedidoId);
+        pedido.entregar();
+        pedidoDao.update(pedido);
+    }
+
+    // Solo pendientes o cancelados; sus lineas se borran con el (ON DELETE CASCADE)
+    public void eliminarPedido(long pedidoId) throws PedidoNoEncontradoException, SQLException {
+        Pedido pedido = buscarPorId(pedidoId);
+        pedido.comprobarQueSePuedeBorrar();
+        pedidoDao.delete(pedidoId);
     }
 
     public List<Pedido> importarPedidos() throws IOException {
@@ -109,12 +132,12 @@ public class PedidoController {
         return PedidoGsonUtils.importarPedidos(ruta);
     }
 
-    // Exporta todos los pedidos del controlador
-    public void exportarPedidos() throws IOException {
+    // Exporta todos los pedidos guardados
+    public void exportarPedidos() throws IOException, SQLException {
         PedidoGsonUtils.exportarPedidos(listarTodos());
     }
 
-    public void exportarPedidos(Path ruta) throws IOException {
+    public void exportarPedidos(Path ruta) throws IOException, SQLException {
         PedidoGsonUtils.exportarPedidos(listarTodos(), ruta);
     }
 }

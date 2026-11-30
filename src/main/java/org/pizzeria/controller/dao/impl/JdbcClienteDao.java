@@ -29,6 +29,8 @@ public final class JdbcClienteDao implements ClienteDao {
     // MySQL compara los textos sin distinguir mayusculas (utf8mb4_0900_ai_ci): ANA@TEST.COM encuentra a ana@test.com
     private static final String SELECT_BY_EMAIL = SELECT_ALL + " WHERE email = ?";
     private static final String SELECT_BY_DNI = SELECT_ALL + " WHERE dni = ?";
+    // Basta con encontrar un pedido: LIMIT 1 para no seguir buscando
+    private static final String SELECT_CON_PEDIDOS = "SELECT 1 FROM pedido WHERE cliente_id = ? LIMIT 1";
 
     private JdbcClienteDao() {
     }
@@ -88,6 +90,17 @@ public final class JdbcClienteDao implements ClienteDao {
     @Override
     public Optional<Cliente> findByDni(String dni) throws SQLException {
         return buscarUno(SELECT_BY_DNI, dni);
+    }
+
+    @Override
+    public boolean tienePedidos(long id) throws SQLException {
+        try (Connection conn = DatabaseConf.getConnection();
+             PreparedStatement ps = conn.prepareStatement(SELECT_CON_PEDIDOS)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     // Direccion y telefono pueden ser null: setString con null guarda NULL en la columna
