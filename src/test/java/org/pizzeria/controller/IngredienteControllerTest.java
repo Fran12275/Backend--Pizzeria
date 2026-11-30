@@ -7,11 +7,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pizzeria.exception.IngredienteEnUsoException;
 import org.pizzeria.exception.IngredienteNoEncontradoException;
 import org.pizzeria.exception.IngredienteYaExisteException;
 import org.pizzeria.model.product.Ingrediente;
+import org.pizzeria.model.product.Pasta;
 import org.pizzeria.utils.EsquemaBaseDatos;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.util.List;
 
@@ -266,6 +269,19 @@ class IngredienteControllerTest {
 
             assertThrows(IngredienteNoEncontradoException.class, () -> ingredienteController.buscarPorId(tomate.getId()));
             assertEquals(List.of(queso), ingredienteController.listarTodos());
+        }
+
+        @Test
+        @DisplayName("lanza IngredienteEnUsoException si algún producto lo usa, y no lo borra")
+        void rechazaIngredienteEnUso() throws Exception {
+            Ingrediente tomate = ingredienteController.agregar(ingrediente("Tomate", 100));
+            new ProductoController().agregarProducto(new Pasta(0, "Arrabbiata", new BigDecimal("9.00"), List.of(tomate)));
+
+            IngredienteEnUsoException error = assertThrows(IngredienteEnUsoException.class,
+                    () -> ingredienteController.eliminar(tomate.getId()));
+
+            assertEquals("El ingrediente Tomate lo usa algún producto y no se puede borrar", error.getMessage());
+            assertEquals(List.of(tomate), ingredienteController.listarTodos());
         }
 
         @Test

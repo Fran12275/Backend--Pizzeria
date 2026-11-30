@@ -65,6 +65,25 @@ class BaseDatosTest {
         return contarFilas(CONTAR_INGREDIENTES);
     }
 
+    private static void ejecutarSql(String sql, Object... parametros) throws SQLException {
+        try (Connection conn = DatabaseConf.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            for (int i = 0; i < parametros.length; i++) {
+                ps.setObject(i + 1, parametros[i]);
+            }
+            ps.executeUpdate();
+        }
+    }
+
+    // La Margarita (id 1) es una pizza mediana a 8.50 con tomate (id 1)
+    private static void insertarPizzaDeEjemplo() throws SQLException {
+        insertarIngrediente("Tomate", 100);
+        ejecutarSql("INSERT INTO producto (nombre) VALUES ('Margarita')");
+        ejecutarSql("INSERT INTO pizza (id) VALUES (1)");
+        ejecutarSql("INSERT INTO configuracion (producto_id, size, precio) VALUES (1, 'MEDIANA', 8.50)");
+        ejecutarSql("INSERT INTO producto_ingrediente (producto_id, ingrediente_id) VALUES (1, 1)");
+    }
+
     private static int contarFilas(String sql) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
@@ -213,6 +232,55 @@ class BaseDatosTest {
             SQLException error = assertThrows(SQLException.class, () -> insertarIngrediente("Tomate", -1));
             assertTrue(error.getMessage().startsWith("Check constraint"));
             assertEquals(0, contarIngredientes());
+        }
+    }
+
+    @Nested
+    @DisplayName("Tablas de productos (herencia Joined)")
+    class TablasDeProductos {
+
+        @Test
+        @DisplayName("borrar un producto borra en cascada su fila de pizza, sus tamaños y sus ingredientes, pero no el ingrediente")
+        void borrarProductoBorraEnCascada() throws SQLException {
+            insertarPizzaDeEjemplo();
+
+            ejecutarSql("DELETE FROM producto WHERE id = 1");
+
+            assertEquals(0, contarFilas("SELECT COUNT(*) FROM pizza"));
+            assertEquals(0, contarFilas("SELECT COUNT(*) FROM configuracion"));
+            assertEquals(0, contarFilas("SELECT COUNT(*) FROM producto_ingrediente"));
+            assertEquals(1, contarIngredientes());
+        }
+
+        @Test
+        @DisplayName("no se puede borrar un ingrediente que usa un producto (ON DELETE RESTRICT)")
+        void ingredienteEnUsoNoSeBorra() throws SQLException {
+            insertarPizzaDeEjemplo();
+
+            assertThrows(SQLIntegrityConstraintViolationException.class,
+                    () -> ejecutarSql("DELETE FROM ingrediente WHERE id = 1"));
+            assertEquals(1, contarIngredientes());
+        }
+
+        @Test
+        @DisplayName("un producto no puede repetir tamaño ni ingrediente")
+        void productoNoRepiteTamanyoNiIngrediente() throws SQLException {
+            insertarPizzaDeEjemplo();
+
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> ejecutarSql(
+                    "INSERT INTO configuracion (producto_id, size, precio) VALUES (1, 'MEDIANA', 9.00)"));
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> ejecutarSql(
+                    "INSERT INTO producto_ingrediente (producto_id, ingrediente_id) VALUES (1, 1)"));
+        }
+
+        @Test
+        @DisplayName("una subtabla no admite un id que no esté en producto, y vegano es false si no se indica")
+        void subtablaNecesitaProductoYVeganoPorDefecto() throws SQLException {
+            insertarPizzaDeEjemplo();
+
+            assertThrows(SQLIntegrityConstraintViolationException.class,
+                    () -> ejecutarSql("INSERT INTO pasta (id, precio) VALUES (99, 9.00)"));
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM pizza WHERE vegano = FALSE"));
         }
     }
 }

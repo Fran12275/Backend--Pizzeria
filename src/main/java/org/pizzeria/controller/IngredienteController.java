@@ -2,6 +2,7 @@ package org.pizzeria.controller;
 
 import org.pizzeria.controller.dao.IngredienteDao;
 import org.pizzeria.controller.dao.impl.JdbcIngredienteDao;
+import org.pizzeria.exception.IngredienteEnUsoException;
 import org.pizzeria.exception.IngredienteNoEncontradoException;
 import org.pizzeria.exception.IngredienteYaExisteException;
 import org.pizzeria.model.product.Ingrediente;
@@ -48,8 +49,13 @@ public class IngredienteController {
         ingredienteDao.update(ingrediente);
     }
 
-    public void eliminar(long id) throws IngredienteNoEncontradoException, SQLException {
-        buscarPorId(id);
+    // No se borra un ingrediente que lleva algun producto (en MySQL tambien lo impide el ON DELETE RESTRICT)
+    public void eliminar(long id) throws IngredienteNoEncontradoException, IngredienteEnUsoException, SQLException {
+        Ingrediente ingrediente = buscarPorId(id);
+        if (ingredienteDao.estaEnUso(id)) {
+            throw new IngredienteEnUsoException("El ingrediente " + ingrediente.getNombre()
+                    + " lo usa algún producto y no se puede borrar");
+        }
         ingredienteDao.delete(id);
     }
 

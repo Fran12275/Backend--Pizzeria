@@ -3,22 +3,28 @@ package org.pizzeria.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.pizzeria.exception.ProductoNoEncontradoException;
+import org.pizzeria.exception.ProductoYaExisteException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.pizzeria.model.product.Bebida;
 import org.pizzeria.model.product.Ingrediente;
 import org.pizzeria.model.product.Pasta;
 import org.pizzeria.model.product.Pizza;
 import org.pizzeria.model.product.Producto;
 import org.pizzeria.model.product.Size;
+import org.pizzeria.utils.EsquemaBaseDatos;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -29,11 +35,24 @@ import static org.junit.jupiter.api.Assertions.*;
 class ProductoControllerTest {
 
     private ProductoController productoController;
+    private IngredienteController ingredienteController;
+    private Ingrediente tomate;
+    private Ingrediente queso;
 
     @BeforeEach
-    void setUp() {
-        // El controlador arranca vacío: los productos de prueba los crea el propio test.
+    void setUp() throws Exception {
+        // Los productos se guardan en MySQL: cada test empieza con las tablas vacias (y los ids otra vez desde 1).
+        // Sus ingredientes tienen que estar guardados antes: si no, la clave foranea no deja guardar el producto
+        EsquemaBaseDatos.borrarYCrearTablas();
         productoController = new ProductoController();
+        ingredienteController = new IngredienteController();
+        tomate = ingredienteController.agregar(new Ingrediente(0, "Tomate", 100));
+        queso = ingredienteController.agregar(new Ingrediente(0, "Mozzarella", 50));
+    }
+
+    private Pizza margarita() {
+        return new Pizza(0, "Margarita",
+                Map.of(Size.MEDIANA, new BigDecimal("8.50"), Size.GRANDE, new BigDecimal("11.00")), List.of(tomate, queso));
     }
 
     private Producto bebida(String nombre, double precio) {
@@ -46,13 +65,13 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("el catálogo está vacío al crear el controlador")
-        void catalogoInicialVacio() {
+        void catalogoInicialVacio() throws Exception {
             assertTrue(productoController.listarTodos().isEmpty());
         }
 
         @Test
         @DisplayName("devuelve los productos agregados")
-        void devuelveProductosAgregados() {
+        void devuelveProductosAgregados() throws Exception {
             productoController.agregarProducto(bebida("Agua", 1.5));
             productoController.agregarProducto(bebida("Refresco", 2.0));
 
@@ -61,7 +80,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("devuelve una lista inmutable (no se puede modificar desde fuera)")
-        void listaEsInmutable() {
+        void listaEsInmutable() throws Exception {
             List<Producto> catalogo = productoController.listarTodos();
             assertThrows(UnsupportedOperationException.class,
                     () -> catalogo.add(bebida("Intrusa", 1.0)));
@@ -74,12 +93,37 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("encuentra un producto existente")
-        void encuentraProductoExistente() throws ProductoNoEncontradoException {
+        void encuentraProductoExistente() throws Exception {
             Producto agregado = productoController.agregarProducto(bebida("Agua", 1.5));
 
             Producto encontrado = productoController.buscarPorId(agregado.getId());
 
             assertEquals("Agua", encontrado.getNombre());
+        }
+
+        @Test
+        @DisplayName("lee de MySQL el tipo de cada producto y todos sus datos: tamaños, precio, vegano e ingredientes")
+        void leeTodosLosDatosDeCadaTipo() throws Exception {
+            long pizzaId = productoController.agregarProducto(margarita()).getId();
+            Pasta arrabbiata = new Pasta(0, "Arrabbiata", new BigDecimal("9.00"), List.of(tomate));
+            arrabbiata.setVegano(true);
+            long pastaId = productoController.agregarProducto(arrabbiata).getId();
+            long bebidaId = productoController.agregarProducto(bebida("Agua", 1.5)).getId();
+
+            Pizza pizza = assertInstanceOf(Pizza.class, productoController.buscarPorId(pizzaId));
+            Pasta pasta = assertInstanceOf(Pasta.class, productoController.buscarPorId(pastaId));
+            Bebida agua = assertInstanceOf(Bebida.class, productoController.buscarPorId(bebidaId));
+
+            assertEquals(Map.of(Size.MEDIANA, new BigDecimal("8.50"), Size.GRANDE, new BigDecimal("11.00")),
+                    pizza.getConfiguraciones());
+            assertEquals(List.of(tomate, queso), pizza.getIngredientes());
+            assertEquals("Mozzarella", pizza.getIngredientes().get(1).getNombre());
+            assertFalse(pizza.isVegano());
+            assertEquals(new BigDecimal("9.00"), pasta.getPrecio());
+            assertEquals(List.of(tomate), pasta.getIngredientes());
+            assertTrue(pasta.isVegano());
+            // DECIMAL(10, 2): MySQL lo devuelve siempre con dos decimales
+            assertEquals(Map.of(Size.PEQUENYA, new BigDecimal("1.50")), agua.getConfiguraciones());
         }
 
         @Test
@@ -97,7 +141,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("añade el producto al catálogo y le asigna un id autogenerado")
-        void agregaProductoConIdAutogenerado() {
+        void agregaProductoConIdAutogenerado() throws Exception {
             Producto agregado = productoController.agregarProducto(bebida("Cerveza sin alcohol", 2.20));
 
             assertEquals(1, agregado.getId());
@@ -106,7 +150,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("ids autogenerados sucesivos son distintos e incrementales")
-        void idsSucesivosSonIncrementales() {
+        void idsSucesivosSonIncrementales() throws Exception {
             Producto p1 = productoController.agregarProducto(bebida("Bebida A", 1.0));
             Producto p2 = productoController.agregarProducto(bebida("Bebida B", 1.0));
 
@@ -123,13 +167,73 @@ class ProductoControllerTest {
         }
 
         @Test
-        @DisplayName("lanza IllegalStateException si se agrega dos veces el mismo producto")
-        void rechazaAgregarDosVecesElMismoProducto() {
-            Producto agua = productoController.agregarProducto(bebida("Agua", 1.5));
+        @DisplayName("lanza IllegalStateException si el producto ya tiene id, y no deja nada guardado (rollback)")
+        void rechazaProductoQueYaTieneId() throws Exception {
+            Pizza conId = new Pizza(5, "Margarita", Map.of(Size.MEDIANA, new BigDecimal("8.50")), List.of(tomate, queso));
 
-            assertThrows(IllegalStateException.class, () -> productoController.agregarProducto(agua));
-            assertEquals(1, agua.getId());
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                    () -> productoController.agregarProducto(conId));
+
+            assertEquals("El producto ya tiene el id 5", error.getMessage());
+            assertEquals(5, conId.getId());
+            assertTrue(productoController.listarTodos().isEmpty());
+        }
+
+        @Test
+        @DisplayName("lanza ProductoYaExisteException si el nombre ya existe, aunque cambien las mayúsculas")
+        void rechazaNombreRepetido() throws Exception {
+            productoController.agregarProducto(bebida("Agua", 1.5));
+
+            ProductoYaExisteException error = assertThrows(ProductoYaExisteException.class,
+                    () -> productoController.agregarProducto(bebida("AGUA", 2.0)));
+
+            assertEquals("Ya existe un producto con el nombre: AGUA", error.getMessage());
             assertEquals(1, productoController.listarTodos().size());
+        }
+
+        @Test
+        @DisplayName("un nombre con comillas no se trata como SQL: no se deja engañar por una inyección")
+        void nombreConInyeccionSqlNoChocaConOtros() throws Exception {
+            productoController.agregarProducto(bebida("Agua", 1.5));
+
+            // Si el nombre se pegara al SQL, quedaria WHERE nombre = 'x' OR '1'='1' y "encontraria" el agua
+            Producto raro = productoController.agregarProducto(bebida("x' OR '1'='1", 2.0));
+
+            assertEquals("x' OR '1'='1", productoController.buscarPorId(raro.getId()).getNombre());
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {"   "})
+        @DisplayName("lanza IllegalArgumentException si el nombre falta o está en blanco")
+        void rechazaNombreVacio(String nombre) throws Exception {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> productoController.agregarProducto(bebida(nombre, 1.5)));
+
+            assertEquals("El nombre es un dato obligatorio", error.getMessage());
+            assertTrue(productoController.listarTodos().isEmpty());
+        }
+
+        @Test
+        @DisplayName("si un ingrediente no está guardado, MySQL lo rechaza y no queda nada del producto (rollback)")
+        void ingredienteNoGuardadoDeshaceTodo() throws Exception {
+            Ingrediente sinGuardar = new Ingrediente(999, "Piña", 10);
+            Pizza hawaiana = new Pizza(0, "Hawaiana", Map.of(Size.MEDIANA, new BigDecimal("9.50")), List.of(tomate, sinGuardar));
+
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> productoController.agregarProducto(hawaiana));
+
+            assertEquals(0, hawaiana.getId());
+            assertTrue(productoController.listarTodos().isEmpty());
+        }
+
+        @Test
+        @DisplayName("un ingrediente repetido en el mismo producto lo rechaza MySQL y no se guarda nada")
+        void ingredienteRepetidoDeshaceTodo() throws Exception {
+            Pizza dobleTomate = new Pizza(0, "Doble tomate", Map.of(Size.MEDIANA, new BigDecimal("8.00")), List.of(tomate, tomate));
+
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> productoController.agregarProducto(dobleTomate));
+
+            assertTrue(productoController.listarTodos().isEmpty());
         }
 
         @Test
@@ -203,7 +307,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("sustituye el producto existente por el actualizado, conservando el id")
-        void actualizaProductoExistente() throws ProductoNoEncontradoException {
+        void actualizaProductoExistente() throws Exception {
             Producto original = productoController.agregarProducto(bebida("Agua", 1.5));
             Producto actualizado = new Bebida(original.getId(), "Agua con gas", Map.of(Size.MEDIANA, new BigDecimal("1.80")));
 
@@ -212,7 +316,83 @@ class ProductoControllerTest {
             Producto encontrado = productoController.buscarPorId(original.getId());
             assertEquals("Agua con gas", encontrado.getNombre());
             assertEquals(new BigDecimal("1.80"), encontrado.getPrecio(Size.MEDIANA));
+            // Los tamanos se sustituyen enteros: el pequeno de antes ya no esta
+            assertEquals(Map.of(Size.MEDIANA, new BigDecimal("1.80")), ((Bebida) encontrado).getConfiguraciones());
             assertEquals(1, productoController.listarTodos().size());
+        }
+
+        @Test
+        @DisplayName("cambia los ingredientes, los tamaños y el vegano de una pizza")
+        void actualizaIngredientesDeUnaPizza() throws Exception {
+            long id = productoController.agregarProducto(margarita()).getId();
+            Pizza soloQueso = new Pizza(id, "Margarita", Map.of(Size.PEQUENYA, new BigDecimal("7.00")), List.of(queso));
+            soloQueso.setVegano(true);
+
+            productoController.actualizarProducto(soloQueso);
+
+            Pizza leida = (Pizza) productoController.buscarPorId(id);
+            assertEquals(List.of(queso), leida.getIngredientes());
+            assertEquals(Map.of(Size.PEQUENYA, new BigDecimal("7.00")), leida.getConfiguraciones());
+            assertTrue(leida.isVegano());
+        }
+
+        @Test
+        @DisplayName("cambia el precio y el vegano de una pasta")
+        void actualizaPrecioDeUnaPasta() throws Exception {
+            long id = productoController.agregarProducto(
+                    new Pasta(0, "Arrabbiata", new BigDecimal("9.00"), List.of(tomate))).getId();
+            Pasta masCara = new Pasta(id, "Arrabbiata", new BigDecimal("9.75"), List.of(tomate));
+            masCara.setVegano(true);
+
+            productoController.actualizarProducto(masCara);
+
+            Pasta leida = (Pasta) productoController.buscarPorId(id);
+            assertEquals(new BigDecimal("9.75"), leida.getPrecio());
+            assertTrue(leida.isVegano());
+        }
+
+        @Test
+        @DisplayName("no deja cambiar el tipo: una bebida no puede pasar a ser una pizza")
+        void rechazaCambioDeTipo() throws Exception {
+            long id = productoController.agregarProducto(bebida("Agua", 1.5)).getId();
+            Pizza pizzaConElMismoId = new Pizza(id, "Agua", Map.of(Size.MEDIANA, new BigDecimal("8.00")), List.of(tomate));
+
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> productoController.actualizarProducto(pizzaConElMismoId));
+
+            assertEquals("El producto " + id + " es Bebida y no puede pasar a ser Pizza", error.getMessage());
+            assertInstanceOf(Bebida.class, productoController.buscarPorId(id));
+        }
+
+        @Test
+        @DisplayName("puede conservar su propio nombre, pero no ponerse el de otro producto")
+        void rechazaNombreDeOtroProducto() throws Exception {
+            productoController.agregarProducto(bebida("Agua", 1.5));
+            long refrescoId = productoController.agregarProducto(bebida("Refresco", 2.0)).getId();
+
+            productoController.actualizarProducto(new Bebida(refrescoId, "Refresco", Map.of(Size.GRANDE, new BigDecimal("3.00"))));
+            ProductoYaExisteException error = assertThrows(ProductoYaExisteException.class,
+                    () -> productoController.actualizarProducto(
+                            new Bebida(refrescoId, "agua", Map.of(Size.GRANDE, new BigDecimal("3.00")))));
+
+            assertEquals("Ya existe otro producto con el nombre: agua", error.getMessage());
+            assertEquals("Refresco", productoController.buscarPorId(refrescoId).getNombre());
+        }
+
+        @Test
+        @DisplayName("si falla a mitad (un ingrediente no guardado), no cambia nada del producto (rollback)")
+        void falloAMitadNoCambiaNada() throws Exception {
+            long id = productoController.agregarProducto(margarita()).getId();
+            Pizza conIngredienteNoGuardado = new Pizza(id, "Margarita picante",
+                    Map.of(Size.PEQUENYA, new BigDecimal("7.00")), List.of(new Ingrediente(999, "Guindilla", 5)));
+
+            assertThrows(SQLIntegrityConstraintViolationException.class,
+                    () -> productoController.actualizarProducto(conIngredienteNoGuardado));
+
+            Pizza leida = (Pizza) productoController.buscarPorId(id);
+            assertEquals("Margarita", leida.getNombre());
+            assertEquals(List.of(tomate, queso), leida.getIngredientes());
+            assertEquals(2, leida.getConfiguraciones().size());
         }
 
         @Test
@@ -238,7 +418,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("elimina el producto del catálogo")
-        void eliminaProductoExistente() throws ProductoNoEncontradoException {
+        void eliminaProductoExistente() throws Exception {
             Producto p1 = productoController.agregarProducto(bebida("Agua", 1.5));
             Producto p2 = productoController.agregarProducto(bebida("Refresco", 2.0));
 
@@ -251,10 +431,53 @@ class ProductoControllerTest {
         }
 
         @Test
+        @DisplayName("borrar una pizza no borra sus ingredientes, y estos dejan de estar en uso")
+        void eliminarPizzaConservaLosIngredientes() throws Exception {
+            long id = productoController.agregarProducto(margarita()).getId();
+
+            productoController.eliminarProducto(id);
+
+            assertEquals(List.of(tomate, queso), ingredienteController.listarTodos());
+            ingredienteController.eliminar(tomate.getId());
+            assertEquals(List.of(queso), ingredienteController.listarTodos());
+        }
+
+        @Test
         @DisplayName("lanza ProductoNoEncontradoException si el producto no existe")
         void rechazaProductoInexistente() {
             assertThrows(ProductoNoEncontradoException.class,
                     () -> productoController.eliminarProducto(999));
+        }
+    }
+
+    @Nested
+    @DisplayName("listarIngredientes()")
+    class ListarIngredientes {
+
+        @Test
+        @DisplayName("devuelve los ingredientes del producto en el orden en que se guardaron")
+        void devuelveLosIngredientesDelProducto() throws Exception {
+            long id = productoController.agregarProducto(margarita()).getId();
+
+            List<Ingrediente> ingredientes = productoController.listarIngredientes(id);
+
+            assertEquals(List.of(tomate, queso), ingredientes);
+            assertEquals("Tomate", ingredientes.get(0).getNombre());
+            assertEquals(50, ingredientes.get(1).getStock());
+        }
+
+        @Test
+        @DisplayName("una bebida no tiene ingredientes: devuelve una lista vacía")
+        void bebidaSinIngredientes() throws Exception {
+            long id = productoController.agregarProducto(bebida("Agua", 1.5)).getId();
+
+            assertTrue(productoController.listarIngredientes(id).isEmpty());
+        }
+
+        @Test
+        @DisplayName("lanza ProductoNoEncontradoException si el producto no existe")
+        void rechazaProductoInexistente() {
+            assertThrows(ProductoNoEncontradoException.class, () -> productoController.listarIngredientes(999));
         }
     }
 
@@ -370,11 +593,8 @@ class ProductoControllerTest {
             Files.deleteIfExists(fichero);
         }
 
-        private void agregarProductosDeEjemplo() {
-            Ingrediente tomate = new Ingrediente(7, "Tomate", 100);
-            Ingrediente queso = new Ingrediente(8, "Mozzarella", 50);
-            productoController.agregarProducto(new Pizza(0, "Margarita",
-                    Map.of(Size.MEDIANA, new BigDecimal("8.50"), Size.GRANDE, new BigDecimal("11.00")), List.of(tomate, queso)));
+        private void agregarProductosDeEjemplo() throws Exception {
+            productoController.agregarProducto(margarita());
             Pasta arrabbiata = new Pasta(0, "Arrabbiata", new BigDecimal("9.00"), List.of(tomate));
             arrabbiata.setVegano(true);
             productoController.agregarProducto(arrabbiata);
@@ -383,7 +603,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("el JSON no contiene ningún id ni el atributo calculado, y cada producto lleva su 'tipo'")
-        void jsonSinIdsNiAtributosCalculados() throws IOException {
+        void jsonSinIdsNiAtributosCalculados() throws Exception {
             agregarProductosDeEjemplo();
             productoController.exportarProductos(fichero);
 
@@ -405,7 +625,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("exportar e importar conserva tipos, atributos e ingredientes anidados")
-        void exportarEImportarConservaLosDatos() throws IOException {
+        void exportarEImportarConservaLosDatos() throws Exception {
             agregarProductosDeEjemplo();
             productoController.exportarProductos(fichero);
 
@@ -440,21 +660,22 @@ class ProductoControllerTest {
         void importadosSinIdHastaAgregarlosAlCatalogo() throws Exception {
             agregarProductosDeEjemplo();
             productoController.exportarProductos(fichero);
-            ProductoController otroCatalogo = new ProductoController();
 
-            List<Producto> importados = otroCatalogo.importarProductos(fichero);
+            List<Producto> importados = productoController.importarProductos(fichero);
             assertTrue(importados.stream().allMatch(p -> p.getId() == 0));
-            assertTrue(otroCatalogo.listarTodos().isEmpty());
+            assertEquals(3, productoController.listarTodos().size());
 
-            importados.forEach(otroCatalogo::agregarProducto);
+            // El nombre no se puede repetir: para volver a agregar el agua importada, primero se borra la que habia
+            productoController.eliminarProducto(3);
+            Producto agua = productoController.agregarProducto(importados.get(2));
 
-            assertEquals(3, otroCatalogo.listarTodos().size());
-            assertEquals("Arrabbiata", otroCatalogo.buscarPorId(2).getNombre());
+            assertEquals(4, agua.getId());
+            assertEquals("Agua", productoController.buscarPorId(4).getNombre());
         }
 
         @Test
         @DisplayName("los productos importados sin id son distintos entre si")
-        void importadosSinIdSonDistintos() throws IOException {
+        void importadosSinIdSonDistintos() throws Exception {
             agregarProductosDeEjemplo();
             productoController.exportarProductos(fichero);
 
@@ -482,7 +703,7 @@ class ProductoControllerTest {
 
         @Test
         @DisplayName("con el catálogo vacío exporta una lista vacía")
-        void exportarCatalogoVacio() throws IOException {
+        void exportarCatalogoVacio() throws Exception {
             productoController.exportarProductos(fichero);
 
             assertTrue(productoController.importarProductos(fichero).isEmpty());

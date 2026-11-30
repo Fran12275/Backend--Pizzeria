@@ -26,6 +26,8 @@ public final class JdbcIngredienteDao implements IngredienteDao {
     private static final String SELECT_BY_ID = SELECT_ALL + " WHERE id = ?";
     // MySQL compara los textos sin distinguir mayusculas (utf8mb4_0900_ai_ci): TOMATE encuentra a Tomate
     private static final String SELECT_BY_NOMBRE = SELECT_ALL + " WHERE nombre = ?";
+    // Basta con encontrar una fila: LIMIT 1 para no seguir buscando
+    private static final String SELECT_EN_USO = "SELECT 1 FROM producto_ingrediente WHERE ingrediente_id = ? LIMIT 1";
 
     private JdbcIngredienteDao() {
     }
@@ -80,6 +82,17 @@ public final class JdbcIngredienteDao implements IngredienteDao {
     @Override
     public Optional<Ingrediente> findByNombre(String nombre) throws SQLException {
         return buscarUno(SELECT_BY_NOMBRE, nombre);
+    }
+
+    @Override
+    public boolean estaEnUso(long id) throws SQLException {
+        try (Connection conn = DatabaseConf.getConnection();
+             PreparedStatement ps = conn.prepareStatement(SELECT_EN_USO)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     private static void asignarDatos(PreparedStatement ps, Ingrediente ingrediente) throws SQLException {

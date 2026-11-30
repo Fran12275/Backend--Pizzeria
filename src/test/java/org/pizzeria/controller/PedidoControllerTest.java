@@ -7,9 +7,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.pizzeria.exception.ClienteNoEncontradoException;
 import org.pizzeria.exception.ClienteYaExisteException;
+import org.pizzeria.exception.IngredienteYaExisteException;
 import org.pizzeria.exception.LineaPedidoNoEncontradaException;
 import org.pizzeria.exception.PedidoNoEncontradoException;
 import org.pizzeria.exception.ProductoNoEncontradoException;
+import org.pizzeria.exception.ProductoYaExisteException;
 import org.pizzeria.model.product.Bebida;
 import org.pizzeria.model.Cliente;
 import org.pizzeria.model.pedido.EstadoPedido;
@@ -52,18 +54,20 @@ class PedidoControllerTest {
     private long clienteId;
     private long margaritaId;   // 8.50 € pequeña, 12.00 € grande
     private long aguaId;        // 1.50 €, solo pequeña
+    private Ingrediente tomate;
 
     @BeforeEach
-    void setUp() throws ClienteYaExisteException, SQLException {
-        // Los clientes ya se guardan en MySQL: cada test empieza con las tablas vacias
+    void setUp() throws ClienteYaExisteException, IngredienteYaExisteException, ProductoYaExisteException, SQLException {
+        // Los clientes, los ingredientes y los productos ya se guardan en MySQL: cada test empieza con las tablas vacias
         EsquemaBaseDatos.borrarYCrearTablas();
         clienteController = new ClienteController();
         productoController = new ProductoController();
         pedidoController = new PedidoController(clienteController, productoController);
 
-        // Los productos de prueba los crea el test; el controlador no trae nada precargado.
-        Ingrediente tomate = new Ingrediente(1, "Tomate", 100);
-        Ingrediente mozzarella = new Ingrediente(2, "Mozzarella", 100);
+        // Los productos de prueba los crea el test. Sus ingredientes se guardan antes: los pide la clave foranea
+        IngredienteController ingredienteController = new IngredienteController();
+        tomate = ingredienteController.agregar(new Ingrediente(0, "Tomate", 100));
+        Ingrediente mozzarella = ingredienteController.agregar(new Ingrediente(0, "Mozzarella", 100));
         margaritaId = productoController.agregarProducto(new Pizza(0, "Margarita",
                 Map.of(Size.PEQUENYA, new BigDecimal("8.50"), Size.GRANDE, new BigDecimal("12.00")),
                 List.of(tomate, mozzarella))).getId();
@@ -162,7 +166,6 @@ class PedidoControllerTest {
         @DisplayName("el total guarda el precio de cada momento: si después cambia el precio del producto, lo ya añadido no cambia")
         void totalCongelaElPrecioDelProducto() throws Exception {
             Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 2, Size.PEQUENYA).getPedido(); // 8.50 € x2
-            Ingrediente tomate = new Ingrediente(1, "Tomate", 100);
             productoController.actualizarProducto(new Pizza(margaritaId, "Margarita",
                     Map.of(Size.PEQUENYA, new BigDecimal("20.00")), List.of(tomate)));
 
@@ -208,7 +211,6 @@ class PedidoControllerTest {
         @Test
         @DisplayName("una pasta se pide sin tamaño y cuesta su precio único")
         void pastaSinTamanyo() throws Exception {
-            Ingrediente tomate = new Ingrediente(1, "Tomate", 100);
             long arrabbiataId = productoController.agregarProducto(
                     new Pasta(0, "Arrabbiata", new BigDecimal("9.00"), List.of(tomate))).getId();
 
@@ -221,7 +223,6 @@ class PedidoControllerTest {
         @Test
         @DisplayName("una pasta pedida con tamaño se rechaza y no crea pedido")
         void pastaConTamanyoSeRechaza() throws Exception {
-            Ingrediente tomate = new Ingrediente(1, "Tomate", 100);
             long arrabbiataId = productoController.agregarProducto(
                     new Pasta(0, "Arrabbiata", new BigDecimal("9.00"), List.of(tomate))).getId();
 
