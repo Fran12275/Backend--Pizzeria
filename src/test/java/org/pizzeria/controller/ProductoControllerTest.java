@@ -129,6 +129,26 @@ class ProductoControllerTest {
         }
 
         @Test
+        @DisplayName("con varios tamaños e ingredientes (una fila por combinación) no repite ninguno ni mezcla productos")
+        void noRepiteTamanyosNiIngredientes() throws Exception {
+            Ingrediente albahaca = ingredienteController.agregar(new Ingrediente(0, "Albahaca", 20));
+            Map<Size, BigDecimal> tresTamanyos = Map.of(Size.PEQUENYA, new BigDecimal("7.00"),
+                    Size.MEDIANA, new BigDecimal("9.00"), Size.GRANDE, new BigDecimal("12.00"));
+            long especialId = productoController.agregarProducto(
+                    new Pizza(0, "Especial", tresTamanyos, List.of(queso, albahaca, tomate))).getId();
+            productoController.agregarProducto(margarita());
+
+            Pizza especial = assertInstanceOf(Pizza.class, productoController.buscarPorId(especialId));
+            List<Producto> catalogo = productoController.listarTodos();
+
+            assertEquals(tresTamanyos, especial.getConfiguraciones());
+            // En el orden en que se guardaron, no por id ni por nombre
+            assertEquals(List.of(queso, albahaca, tomate), especial.getIngredientes());
+            assertEquals(2, catalogo.size());
+            assertEquals(List.of(tomate, queso), assertInstanceOf(Pizza.class, catalogo.get(1)).getIngredientes());
+        }
+
+        @Test
         @DisplayName("lanza ProductoNoEncontradoException si el id no existe")
         void lanzaExcepcionSiNoExiste() {
             ProductoNoEncontradoException error = assertThrows(ProductoNoEncontradoException.class,
