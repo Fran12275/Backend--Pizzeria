@@ -32,8 +32,14 @@ public class Ingrediente {
 
     @JsonIgnore
     public long getId() {return id;}
+    // El id lo pone la base de datos una sola vez: cambiarlo despues romperia equals/hashCode
     @JsonIgnore
-    public void setId(long id) {this.id = id;}
+    public void setId(long id) {
+        if (this.id != 0) {
+            throw new IllegalStateException("El ingrediente ya tiene el id " + this.id);
+        }
+        this.id = id;
+    }
 
     public String getNombre() {return nombre;}
     public void setNombre(String nombre) {this.nombre = nombre;}

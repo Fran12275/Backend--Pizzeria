@@ -13,6 +13,7 @@ import java.sql.SQLIntegrityConstraintViolationException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BaseDatosTest {
 
@@ -20,6 +21,8 @@ class BaseDatosTest {
     private static final String INSERTAR_CLIENTE =
             "INSERT INTO cliente (dni, nombre, email, password) VALUES (?, ?, ?, ?)";
     private static final String CONTAR_CLIENTES = "SELECT COUNT(*) FROM cliente";
+    private static final String INSERTAR_INGREDIENTE = "INSERT INTO ingrediente (nombre, stock) VALUES (?, ?)";
+    private static final String CONTAR_INGREDIENTES = "SELECT COUNT(*) FROM ingrediente";
 
     @BeforeEach
     void setUp() throws SQLException {
@@ -44,9 +47,27 @@ class BaseDatosTest {
         }
     }
 
-    private static int contarClientes() throws SQLException {
+    // Integer y setObject: asi el test puede mandar un stock NULL
+    private static void insertarIngrediente(String nombre, Integer stock) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(CONTAR_CLIENTES);
+             PreparedStatement ps = conn.prepareStatement(INSERTAR_INGREDIENTE)) {
+            ps.setString(1, nombre);
+            ps.setObject(2, stock);
+            ps.executeUpdate();
+        }
+    }
+
+    private static int contarClientes() throws SQLException {
+        return contarFilas(CONTAR_CLIENTES);
+    }
+
+    private static int contarIngredientes() throws SQLException {
+        return contarFilas(CONTAR_INGREDIENTES);
+    }
+
+    private static int contarFilas(String sql) throws SQLException {
+        try (Connection conn = DatabaseConf.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             rs.next();
             return rs.getInt(1);
@@ -156,6 +177,42 @@ class BaseDatosTest {
             assertThrows(SQLIntegrityConstraintViolationException.class,
                     () -> insertarCliente("22222222B", "Carlos Ruiz", "ana@test.com", "password456"));
             assertEquals(1, contarClientes());
+        }
+
+        @Test
+        @DisplayName("borrarYCrearTablas() también deja la tabla ingrediente creada y vacía")
+        void borrarYCrearTablasVaciaLosIngredientes() throws SQLException {
+            insertarIngrediente("Tomate", 100);
+
+            EsquemaBaseDatos.borrarYCrearTablas();
+
+            assertEquals(0, contarIngredientes());
+        }
+
+        @Test
+        @DisplayName("el nombre y el stock del ingrediente son obligatorios")
+        void nombreYStockDelIngredienteObligatorios() throws SQLException {
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> insertarIngrediente(null, 100));
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> insertarIngrediente("Tomate", null));
+            assertEquals(0, contarIngredientes());
+        }
+
+        @Test
+        @DisplayName("no admite dos ingredientes con el mismo nombre, aunque cambien las mayúsculas")
+        void nombreDelIngredienteNoSeRepite() throws SQLException {
+            insertarIngrediente("Tomate", 100);
+
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> insertarIngrediente("TOMATE", 20));
+            assertEquals(1, contarIngredientes());
+        }
+
+        @Test
+        @DisplayName("el stock no puede ser negativo: lo impide el CHECK de la tabla")
+        void stockNoPuedeSerNegativo() throws SQLException {
+            // MySQL no usa una subclase concreta para el CHECK: se comprueba el mensaje
+            SQLException error = assertThrows(SQLException.class, () -> insertarIngrediente("Tomate", -1));
+            assertTrue(error.getMessage().startsWith("Check constraint"));
+            assertEquals(0, contarIngredientes());
         }
     }
 }

@@ -19,11 +19,21 @@ public final class EsquemaBaseDatos {
                 password VARCHAR(255) NOT NULL
             )""";
 
+    // El nombre no se repite (MySQL no distingue mayusculas: Tomate y tomate son el mismo) y el stock no puede ser negativo
+    private static final String CREAR_INGREDIENTE = """
+            CREATE TABLE IF NOT EXISTS ingrediente (
+                id BIGINT PRIMARY KEY AUTO_INCREMENT,
+                nombre VARCHAR(255) NOT NULL UNIQUE,
+                stock INT NOT NULL CHECK (stock >= 0)
+            )""";
+
     // Se crean en este orden: cada tabla despues de las tablas a las que apuntan sus claves foraneas
-    private static final List<String> CREAR_TABLAS = List.of(CREAR_CLIENTE);
+    private static final List<String> CREAR_TABLAS = List.of(CREAR_CLIENTE, CREAR_INGREDIENTE);
 
     // Se borran en el orden contrario: primero las tablas que apuntan a otras
-    private static final List<String> BORRAR_TABLAS = List.of("DROP TABLE IF EXISTS cliente");
+    private static final List<String> BORRAR_TABLAS = List.of(
+            "DROP TABLE IF EXISTS ingrediente",
+            "DROP TABLE IF EXISTS cliente");
 
     private EsquemaBaseDatos() {
     }
