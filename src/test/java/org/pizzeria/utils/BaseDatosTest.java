@@ -339,5 +339,17 @@ class BaseDatosTest {
             assertEquals(1, contarFilas("SELECT COUNT(*) FROM linea_pedido"));
             assertEquals(1, contarFilas("SELECT COUNT(*) FROM pedido WHERE estado = 'PENDIENTE'"));
         }
+
+        @Test
+        @DisplayName("el método de pago es opcional (NULL si no se indica) y solo admite TARJETA o EFECTIVO")
+        void metodoDePagoOpcionalYConValoresFijos() throws SQLException {
+            insertarPedidoDeEjemplo();
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM pedido WHERE metodo_pago IS NULL"));
+
+            ejecutarSql("UPDATE pedido SET metodo_pago = 'EFECTIVO' WHERE id = 1");
+            assertThrows(SQLException.class, () -> ejecutarSql("UPDATE pedido SET metodo_pago = 'BIZUM' WHERE id = 1"));
+
+            assertEquals(1, contarFilas("SELECT COUNT(*) FROM pedido WHERE metodo_pago = 'EFECTIVO'"));
+        }
     }
 }

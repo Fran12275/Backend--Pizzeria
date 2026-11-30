@@ -17,7 +17,6 @@ import org.pizzeria.model.Cliente;
 import org.pizzeria.model.pedido.EstadoPedido;
 import org.pizzeria.model.product.Ingrediente;
 import org.pizzeria.model.pedido.LineaPedido;
-import org.pizzeria.model.Pagable;
 import org.pizzeria.model.PagoConTarjeta;
 import org.pizzeria.model.PagoEnEfectivo;
 import org.pizzeria.model.pedido.Pedido;
@@ -84,8 +83,9 @@ class PedidoControllerTest {
     /**
      * Pagable de prueba que solo registra la última cantidad cobrada,
      * para poder comprobar que pagarPedido() llega a invocar el cobro real.
+     * Hereda de PagoConTarjeta para que MySQL pueda guardarlo como TARJETA.
      */
-    private static class PagableFalso implements Pagable {
+    private static class PagableFalso extends PagoConTarjeta {
         BigDecimal cantidadCobrada;
 
         @Override
@@ -462,6 +462,26 @@ class PedidoControllerTest {
         }
 
         @Test
+        @DisplayName("el método de pago queda guardado en MySQL: con tarjeta o en efectivo")
+        void metodoDePagoQuedaGuardado() throws Exception {
+            long conTarjeta = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
+            pedidoController.pagarPedido(conTarjeta, new PagoConTarjeta());
+            long enEfectivo = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido().getId();
+            pedidoController.pagarPedido(enEfectivo, new PagoEnEfectivo());
+
+            assertInstanceOf(PagoConTarjeta.class, pedidoController.buscarPorId(conTarjeta).getPagable());
+            assertInstanceOf(PagoEnEfectivo.class, pedidoController.buscarPorId(enEfectivo).getPagable());
+        }
+
+        @Test
+        @DisplayName("un pedido sin pagar no tiene método de pago (NULL en MySQL)")
+        void pedidoSinPagarNoTieneMetodoDePago() throws Exception {
+            long pedidoId = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido().getId();
+
+            assertNull(pedidoController.buscarPorId(pedidoId).getPagable());
+        }
+
+        @Test
         @DisplayName("pagar el pedido directamente por segunda vez lanza IllegalStateException y no vuelve a cobrar")
         void pagarDirectamenteDosVecesNoCobraDosVeces() throws Exception {
             Pedido pedido = pedidoController.addLineaPedido(clienteId, margaritaId, 1, Size.PEQUENYA).getPedido();
@@ -775,7 +795,7 @@ class PedidoControllerTest {
             long pedidoId = pedidoController.addLineaPedido(clienteId, aguaId, 1, Size.PEQUENYA).getPedido().getId();
             // Un total negativo lo rechaza el CHECK de MySQL al actualizarlo, despues de insertar la linea
             Pedido conTotalImposible = new Pedido(pedidoId, new Date(), clienteController.buscarPorId(clienteId),
-                    EstadoPedido.PENDIENTE, new BigDecimal("-100.00"), List.of());
+                    EstadoPedido.PENDIENTE, new BigDecimal("-100.00"), List.of(), null);
             LineaPedido linea = new LineaPedido(0, 1, productoController.buscarPorId(aguaId), Size.PEQUENYA);
             conTotalImposible.agregarLinea(linea);
 
@@ -793,7 +813,7 @@ class PedidoControllerTest {
             LineaPedido guardada = pedidoController.buscarPorId(pedidoId).getLineas().get(0);
             // 1.00 - 1.50 deja el total en negativo: el CHECK lo rechaza despues de borrar la linea
             Pedido conTotalImposible = new Pedido(pedidoId, new Date(), clienteController.buscarPorId(clienteId),
-                    EstadoPedido.PENDIENTE, new BigDecimal("1.00"), List.of(guardada));
+                    EstadoPedido.PENDIENTE, new BigDecimal("1.00"), List.of(guardada), null);
             conTotalImposible.quitarLinea(guardada);
 
             assertThrows(SQLException.class, () -> pedidoDao.removeLinea(conTotalImposible, guardada));

@@ -31,13 +31,15 @@ public class Pedido {
         this.cliente = Objects.requireNonNull(cliente, "El cliente no puede ser null");
     }
 
-    // Para leer un pedido ya guardado: con el estado, el total y las lineas que tiene en la base de datos
+    // Para leer un pedido ya guardado: con el estado, el total, las lineas y el metodo de pago que tiene en la base de datos.
+    // El metodo de pago es null si todavia no se ha pagado
     public Pedido(long id, Date fecha, Cliente cliente, EstadoPedido estado, BigDecimal precioTotal,
-                  List<LineaPedido> lineas) {
+                  List<LineaPedido> lineas, Pagable pagable) {
         this(id, fecha, cliente);
         this.estado = Objects.requireNonNull(estado, "El estado no puede ser null");
         this.precioTotal = Objects.requireNonNull(precioTotal, "El precio total no puede ser null");
         this.lineas.addAll(Objects.requireNonNull(lineas, "La lista de líneas no puede ser null"));
+        this.pagable = pagable;
         reenlazarLineas();
     }
 

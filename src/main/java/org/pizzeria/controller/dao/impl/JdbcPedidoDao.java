@@ -3,6 +3,9 @@ package org.pizzeria.controller.dao.impl;
 import org.pizzeria.controller.dao.PedidoDao;
 import org.pizzeria.controller.dao.ProductoDao;
 import org.pizzeria.model.Cliente;
+import org.pizzeria.model.Pagable;
+import org.pizzeria.model.PagoConTarjeta;
+import org.pizzeria.model.PagoEnEfectivo;
 import org.pizzeria.model.pedido.EstadoPedido;
 import org.pizzeria.model.pedido.LineaPedido;
 import org.pizzeria.model.pedido.Pedido;
@@ -29,11 +32,11 @@ public final class JdbcPedidoDao implements PedidoDao {
     private static final JdbcPedidoDao INSTANCIA = new JdbcPedidoDao();
 
     // Los datos siempre van como parametros "?" del PreparedStatement, nunca pegados al SQL: asi se evita la inyeccion SQL.
-    // El estado no va en el INSERT: MySQL pone PENDIENTE por defecto
+    // El estado no va en el INSERT: MySQL pone PENDIENTE por defecto. El metodo de pago tampoco: queda NULL hasta pagar
     private static final String INSERT_PEDIDO = "INSERT INTO pedido (fecha, precio_total, cliente_id) VALUES (?, ?, ?)";
     private static final String INSERT_LINEA =
             "INSERT INTO linea_pedido (pedido_id, producto_id, cantidad, size, precio_unitario) VALUES (?, ?, ?, ?, ?)";
-    private static final String UPDATE = "UPDATE pedido SET estado = ?, precio_total = ? WHERE id = ?";
+    private static final String UPDATE = "UPDATE pedido SET estado = ?, precio_total = ?, metodo_pago = ? WHERE id = ?";
     private static final String UPDATE_TOTAL = "UPDATE pedido SET precio_total = ? WHERE id = ?";
     private static final String DELETE_LINEA = "DELETE FROM linea_pedido WHERE id = ? AND pedido_id = ?";
     // Sus lineas se borran con el (ON DELETE CASCADE)
@@ -41,7 +44,7 @@ public final class JdbcPedidoDao implements PedidoDao {
 
     // El cliente de cada pedido llega en la misma consulta (JOIN)
     private static final String SELECT_PEDIDOS = """
-            SELECT p.id, p.fecha, p.estado, p.precio_total,
+            SELECT p.id, p.fecha, p.estado, p.precio_total, p.metodo_pago,
                    c.id AS cliente_id, c.dni, c.nombre, c.direccion, c.telefono, c.email, c.password
             FROM pedido p
             JOIN cliente c ON c.id = p.cliente_id""";
@@ -114,12 +117,13 @@ public final class JdbcPedidoDao implements PedidoDao {
         }
     }
 
-    // Estado y total: las lineas se guardan con addLinea y se borran con removeLinea.
+    // Estado, total y metodo de pago: las lineas se guardan con addLinea y se borran con removeLinea.
     // Una sola sentencia: no hace falta transaccion
     @Override
     public void update(Pedido pedido) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection()) {
-            ejecutar(conn, UPDATE, pedido.getEstado().name(), pedido.getPrecioTotal(), pedido.getId());
+            ejecutar(conn, UPDATE, pedido.getEstado().name(), pedido.getPrecioTotal(),
+                    metodoPagoAColumna(pedido.getPagable()), pedido.getId());
         }
     }
 
@@ -252,7 +256,29 @@ public final class JdbcPedidoDao implements PedidoDao {
                 cliente,
                 EstadoPedido.valueOf(rs.getString("estado")),
                 rs.getBigDecimal("precio_total"),
-                lineas);
+                lineas,
+                columnaAMetodoPago(rs.getString("metodo_pago")));
+    }
+
+    // Un pedido sin pagar (pendiente o cancelado) no tiene metodo de pago: la columna queda NULL
+    private static String metodoPagoAColumna(Pagable metodoPago) {
+        return switch (metodoPago) {
+            case null -> null;
+            case PagoConTarjeta tarjeta -> "TARJETA";
+            case PagoEnEfectivo efectivo -> "EFECTIVO";
+            default -> throw new IllegalArgumentException(
+                    "Método de pago desconocido: " + metodoPago.getClass().getSimpleName());
+        };
+    }
+
+    // El ENUM de MySQL solo admite TARJETA o EFECTIVO: el default no deberia llegar a ejecutarse nunca
+    private static Pagable columnaAMetodoPago(String metodoPago) throws SQLException {
+        return switch (metodoPago) {
+            case null -> null;
+            case "TARJETA" -> new PagoConTarjeta();
+            case "EFECTIVO" -> new PagoEnEfectivo();
+            default -> throw new SQLException("Método de pago desconocido en la base de datos: " + metodoPago);
+        };
     }
 
     private static void ejecutar(Connection conn, String sql, Object... parametros) throws SQLException {

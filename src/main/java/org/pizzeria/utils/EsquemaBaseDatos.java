@@ -82,6 +82,7 @@ public final class EsquemaBaseDatos {
             )""";
 
     // Si no se indica, el estado es PENDIENTE (DEFAULT). DATETIME(3) guarda tambien los milisegundos de la fecha.
+    // El metodo de pago es el unico dato opcional: NULL hasta que se paga el pedido.
     // Un cliente con pedidos no se puede borrar (ON DELETE RESTRICT): sus pedidos son el historial
     private static final String CREAR_PEDIDO = """
             CREATE TABLE IF NOT EXISTS pedido (
@@ -89,6 +90,7 @@ public final class EsquemaBaseDatos {
                 fecha DATETIME(3) NOT NULL,
                 estado ENUM('PENDIENTE', 'FINALIZADO', 'ENTREGADO', 'CANCELADO') NOT NULL DEFAULT 'PENDIENTE',
                 precio_total DECIMAL(10, 2) NOT NULL DEFAULT 0 CHECK (precio_total >= 0),
+                metodo_pago ENUM('TARJETA', 'EFECTIVO') NULL,
                 cliente_id BIGINT NOT NULL,
                 FOREIGN KEY (cliente_id) REFERENCES cliente (id) ON UPDATE CASCADE ON DELETE RESTRICT
             )""";
