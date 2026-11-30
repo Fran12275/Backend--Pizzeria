@@ -19,8 +19,9 @@ public interface PedidoDao extends Dao<Pedido> {
 
     List<LineaPedido> findLineasByPedido(long pedidoId) throws SQLException;
 
-    // Guarda la linea nueva de un pedido que ya esta guardado y su total nuevo, en una transaccion
-    void addLinea(Pedido pedido, LineaPedido linea) throws SQLException;
+    // Agregar linea: guarda la linea y tambien su pedido si todavia no esta guardado, en una transaccion.
+    // El pedido es el de linea.getPedido(): la linea tiene que estar ya anadida a el
+    void addLinea(LineaPedido linea) throws SQLException;
 
     // Borra la linea del pedido y guarda su total nuevo, en una transaccion
     void removeLinea(Pedido pedido, LineaPedido linea) throws SQLException;

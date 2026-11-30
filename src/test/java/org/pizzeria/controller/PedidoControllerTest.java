@@ -828,11 +828,52 @@ class PedidoControllerTest {
             LineaPedido linea = new LineaPedido(0, 1, productoController.buscarPorId(aguaId), Size.PEQUENYA);
             conTotalImposible.agregarLinea(linea);
 
-            assertThrows(SQLException.class, () -> pedidoDao.addLinea(conTotalImposible, linea));
+            assertThrows(SQLException.class, () -> pedidoDao.addLinea(linea));
 
             Pedido leido = pedidoController.buscarPorId(pedidoId);
             assertEquals(1, leido.getLineas().size());
             assertEquals(new BigDecimal("1.50"), leido.getPrecioTotal());
+        }
+
+        @Test
+        @DisplayName("addLinea: si el pedido de la línea aún no está guardado, guarda el pedido y la línea a la vez")
+        void addLineaGuardaTambienElPedidoNuevo() throws Exception {
+            Pedido nuevo = new Pedido(0, new Date(), clienteController.buscarPorId(clienteId));
+            LineaPedido linea = new LineaPedido(0, 2, productoController.buscarPorId(aguaId), Size.PEQUENYA);
+            nuevo.agregarLinea(linea);
+
+            pedidoDao.addLinea(linea);
+
+            Pedido leido = pedidoController.buscarPorId(nuevo.getId());
+            assertEquals(List.of(linea.getId()), leido.getLineas().stream().map(LineaPedido::getId).toList());
+            assertEquals(new BigDecimal("3.00"), leido.getPrecioTotal());
+        }
+
+        @Test
+        @DisplayName("addLinea: con un pedido sin guardar, si la línea falla tampoco queda el pedido")
+        void addLineaNoDejaElPedidoNuevoSiFallaLaLinea() throws Exception {
+            Pedido nuevo = new Pedido(0, new Date(), clienteController.buscarPorId(clienteId));
+            LineaPedido fantasma = new LineaPedido(0, 1,
+                    new Bebida(999, "Fantasma", Map.of(Size.PEQUENYA, new BigDecimal("1.00"))), Size.PEQUENYA);
+            nuevo.agregarLinea(fantasma);
+
+            assertThrows(SQLIntegrityConstraintViolationException.class, () -> pedidoDao.addLinea(fantasma));
+
+            assertEquals(0, nuevo.getId());
+            assertTrue(pedidoController.listarTodos().isEmpty());
+        }
+
+        @Test
+        @DisplayName("addLinea: rechaza una línea null o que no está añadida a ningún pedido")
+        void addLineaRechazaLineaNullOSinPedido() throws Exception {
+            LineaPedido suelta = new LineaPedido(0, 1, productoController.buscarPorId(aguaId), Size.PEQUENYA);
+
+            IllegalArgumentException errorNull = assertThrows(IllegalArgumentException.class, () -> pedidoDao.addLinea(null));
+            IllegalArgumentException errorSuelta = assertThrows(IllegalArgumentException.class, () -> pedidoDao.addLinea(suelta));
+
+            assertEquals("La línea de pedido no puede ser null", errorNull.getMessage());
+            assertEquals("La línea tiene que estar añadida a un pedido antes de guardarla", errorSuelta.getMessage());
+            assertTrue(pedidoController.listarTodos().isEmpty());
         }
 
         @Test

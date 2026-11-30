@@ -43,13 +43,11 @@ public class PedidoController {
         // Primero la linea: si el tamano no vale, falla aqui y no se toca ningun pedido
         LineaPedido linea = new LineaPedido(0, cantidad, producto, size);
 
-        Optional<Pedido> pendiente = buscarPedidoPendiente(cliente);
-        if (pendiente.isPresent()) {
-            pendiente.get().agregarLinea(linea);
-            pedidoDao.addLinea(pendiente.get(), linea);
-        } else {
-            guardarPedidoNuevo(cliente, linea);
-        }
+        // Sin pedido pendiente se crea uno nuevo: el DAO lo guarda junto con la linea, nunca queda un pedido vacio
+        Pedido pedido = buscarPedidoPendiente(cliente)
+                .orElseGet(() -> new Pedido(0, new Date(), cliente));
+        pedido.agregarLinea(linea);
+        pedidoDao.addLinea(linea);
         return linea;
     }
 
@@ -66,13 +64,6 @@ public class PedidoController {
         return buscarPedidoPendiente(cliente)
                 .orElseThrow(() -> new PedidoNoEncontradoException(
                         "El cliente " + cliente.getEmail() + " no tiene ningún pedido pendiente"));
-    }
-
-    // Un pedido nuevo se guarda con su primera linea, en la misma transaccion: nunca queda un pedido vacio
-    private void guardarPedidoNuevo(Cliente cliente, LineaPedido linea) throws SQLException {
-        Pedido pedido = new Pedido(0, new Date(), cliente);
-        pedido.agregarLinea(linea);
-        pedidoDao.save(pedido);
     }
 
     public Pedido buscarPorId(long id) throws PedidoNoEncontradoException, SQLException {

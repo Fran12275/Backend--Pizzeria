@@ -144,14 +144,16 @@ public final class JdbcPedidoDao implements PedidoDao {
         }
     }
 
-    // La linea y el total nuevo van juntos: si uno falla, el otro tampoco se guarda
+    // Si el pedido todavia no esta guardado (id 0), save lo guarda con sus lineas, entre ellas esta, en una transaccion.
+    // Si ya lo esta, se guardan la linea y su total nuevo
     @Override
-    public void addLinea(Pedido pedido, LineaPedido linea) throws SQLException {
-        DatabaseConf.enTransaccion(conn -> {
-            long idLinea = insertarLinea(conn, pedido.getId(), linea);
-            ejecutar(conn, UPDATE_TOTAL, pedido.getPrecioTotal(), pedido.getId());
-            linea.setId(idLinea);
-        });
+    public void addLinea(LineaPedido linea) throws SQLException {
+        Pedido pedido = pedidoDe(linea);
+        if (pedido.getId() == 0) {
+            save(pedido);
+        } else {
+            insertarLineaYTotal(pedido, linea);
+        }
     }
 
     @Override
@@ -189,6 +191,26 @@ public final class JdbcPedidoDao implements PedidoDao {
         for (int i = 0; i < lineas.size(); i++) {
             lineas.get(i).setId(ids.get(i));
         }
+    }
+
+    // El pedido asociado sale de la propia linea: tiene que haberse anadido antes con Pedido.agregarLinea
+    private static Pedido pedidoDe(LineaPedido linea) {
+        if (linea == null) {
+            throw new IllegalArgumentException("La línea de pedido no puede ser null");
+        }
+        if (linea.getPedido() == null) {
+            throw new IllegalArgumentException("La línea tiene que estar añadida a un pedido antes de guardarla");
+        }
+        return linea.getPedido();
+    }
+
+    // La linea y el total nuevo van juntos: si uno falla, el otro tampoco se guarda
+    private static void insertarLineaYTotal(Pedido pedido, LineaPedido linea) throws SQLException {
+        DatabaseConf.enTransaccion(conn -> {
+            long idLinea = insertarLinea(conn, pedido.getId(), linea);
+            ejecutar(conn, UPDATE_TOTAL, pedido.getPrecioTotal(), pedido.getId());
+            linea.setId(idLinea);
+        });
     }
 
     // Dos consultas, se lea uno o se lean todos: lineas y pedidos (con su cliente). Los productos, de su DAO
