@@ -17,7 +17,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Date;
@@ -25,6 +24,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import static org.pizzeria.controller.dao.impl.JdbcUtils.asignarParametros;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.ejecutar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.insertar;
 
 public final class JdbcPedidoDao implements PedidoDao {
 
@@ -131,17 +134,13 @@ public final class JdbcPedidoDao implements PedidoDao {
     // Una sola sentencia: no hace falta transaccion
     @Override
     public void update(Pedido pedido) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection()) {
-            ejecutar(conn, UPDATE, pedido.getEstado().name(), pedido.getPrecioTotal(),
-                    metodoPagoAColumna(pedido.getPagable()), pedido.getId());
-        }
+        ejecutar(UPDATE, pedido.getEstado().name(), pedido.getPrecioTotal(),
+                metodoPagoAColumna(pedido.getPagable()), pedido.getId());
     }
 
     @Override
     public void delete(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection()) {
-            ejecutar(conn, DELETE, id);
-        }
+        ejecutar(DELETE, id);
     }
 
     // Si el pedido todavia no esta guardado (id 0), save lo guarda con sus lineas, entre ellas esta, en una transaccion.
@@ -165,26 +164,14 @@ public final class JdbcPedidoDao implements PedidoDao {
     }
 
     private static long insertarPedido(Connection conn, Pedido pedido) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(INSERT_PEDIDO, Statement.RETURN_GENERATED_KEYS)) {
-            ps.setTimestamp(1, new Timestamp(pedido.getFecha().getTime()));
-            ps.setBigDecimal(2, pedido.getPrecioTotal());
-            ps.setLong(3, pedido.getCliente().getId());
-            ps.executeUpdate();
-            return leerIdGenerado(ps);
-        }
+        return insertar(conn, INSERT_PEDIDO, new Timestamp(pedido.getFecha().getTime()), pedido.getPrecioTotal(),
+                pedido.getCliente().getId());
     }
 
     // El tamano es NULL en la pasta. Tamano y precio se copian: son los del momento de pedirla
     private static long insertarLinea(Connection conn, long pedidoId, LineaPedido linea) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(INSERT_LINEA, Statement.RETURN_GENERATED_KEYS)) {
-            ps.setLong(1, pedidoId);
-            ps.setLong(2, linea.getProducto().getId());
-            ps.setInt(3, linea.getCantidad());
-            ps.setString(4, linea.getSize().map(Size::name).orElse(null));
-            ps.setBigDecimal(5, linea.getPrecioUnitario());
-            ps.executeUpdate();
-            return leerIdGenerado(ps);
-        }
+        return insertar(conn, INSERT_LINEA, pedidoId, linea.getProducto().getId(), linea.getCantidad(),
+                linea.getSize().map(Size::name).orElse(null), linea.getPrecioUnitario());
     }
 
     private static void ponerIds(List<LineaPedido> lineas, List<Long> ids) {
@@ -310,27 +297,5 @@ public final class JdbcPedidoDao implements PedidoDao {
             case "EFECTIVO" -> new PagoEnEfectivo();
             default -> throw new SQLException("Método de pago desconocido en la base de datos: " + metodoPago);
         };
-    }
-
-    private static void ejecutar(Connection conn, String sql, Object... parametros) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            asignarParametros(ps, parametros);
-            ps.executeUpdate();
-        }
-    }
-
-    private static void asignarParametros(PreparedStatement ps, Object... parametros) throws SQLException {
-        for (int i = 0; i < parametros.length; i++) {
-            ps.setObject(i + 1, parametros[i]);
-        }
-    }
-
-    private static long leerIdGenerado(PreparedStatement ps) throws SQLException {
-        try (ResultSet claves = ps.getGeneratedKeys()) {
-            if (!claves.next()) {
-                throw new SQLException("MySQL no ha devuelto el id generado");
-            }
-            return claves.getLong(1);
-        }
     }
 }

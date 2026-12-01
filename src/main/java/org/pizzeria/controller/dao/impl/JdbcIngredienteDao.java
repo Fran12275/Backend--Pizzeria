@@ -4,14 +4,15 @@ import org.pizzeria.controller.dao.IngredienteDao;
 import org.pizzeria.model.product.Ingrediente;
 import org.pizzeria.utils.DatabaseConf;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+
+import static org.pizzeria.controller.dao.impl.JdbcUtils.consultar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.ejecutar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.existe;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.insertar;
 
 public final class JdbcIngredienteDao implements IngredienteDao {
 
@@ -39,12 +40,9 @@ public final class JdbcIngredienteDao implements IngredienteDao {
     @Override
     public void save(Ingrediente ingrediente) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
-            try (PreparedStatement ps = conn.prepareStatement(INSERT, Statement.RETURN_GENERATED_KEYS)) {
-                asignarDatos(ps, ingrediente);
-                ps.executeUpdate();
-                // Lo ultimo: si el ingrediente ya tenia id, setId lanza IllegalStateException y el rollback deshace el INSERT
-                ingrediente.setId(leerIdGenerado(ps));
-            }
+            long id = insertar(conn, INSERT, ingrediente.getNombre(), ingrediente.getStock());
+            // Lo ultimo: si el ingrediente ya tenia id, setId lanza IllegalStateException y el rollback deshace el INSERT
+            ingrediente.setId(id);
         });
     }
 
@@ -55,28 +53,18 @@ public final class JdbcIngredienteDao implements IngredienteDao {
 
     @Override
     public List<Ingrediente> findAll() throws SQLException {
-        return buscar(SELECT_ALL);
+        return consultar(SELECT_ALL, JdbcIngredienteDao::mapear);
     }
 
-    // Una sola sentencia: MySQL la hace entera o no la hace, asi que no hace falta transaccion
+    // El tercer "?" es el del WHERE: solo cambia la fila de este ingrediente
     @Override
     public void update(Ingrediente ingrediente) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(UPDATE)) {
-            asignarDatos(ps, ingrediente);
-            // El tercer "?" es el del WHERE: solo cambia la fila de este ingrediente
-            ps.setLong(3, ingrediente.getId());
-            ps.executeUpdate();
-        }
+        ejecutar(UPDATE, ingrediente.getNombre(), ingrediente.getStock(), ingrediente.getId());
     }
 
     @Override
     public void delete(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(DELETE)) {
-            ps.setLong(1, id);
-            ps.executeUpdate();
-        }
+        ejecutar(DELETE, id);
     }
 
     @Override
@@ -86,52 +74,11 @@ public final class JdbcIngredienteDao implements IngredienteDao {
 
     @Override
     public boolean estaEnUso(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SELECT_EN_USO)) {
-            ps.setLong(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next();
-            }
-        }
-    }
-
-    private static void asignarDatos(PreparedStatement ps, Ingrediente ingrediente) throws SQLException {
-        ps.setString(1, ingrediente.getNombre());
-        ps.setInt(2, ingrediente.getStock());
-    }
-
-    private static long leerIdGenerado(PreparedStatement ps) throws SQLException {
-        try (ResultSet claves = ps.getGeneratedKeys()) {
-            if (!claves.next()) {
-                throw new SQLException("MySQL no ha devuelto el id del ingrediente guardado");
-            }
-            return claves.getLong(1);
-        }
+        return existe(SELECT_EN_USO, id);
     }
 
     private static Optional<Ingrediente> buscarUno(String sql, Object parametro) throws SQLException {
-        return buscar(sql, parametro).stream().findFirst();
-    }
-
-    private static List<Ingrediente> buscar(String sql, Object... parametros) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            for (int i = 0; i < parametros.length; i++) {
-                ps.setObject(i + 1, parametros[i]);
-            }
-            return leerIngredientes(ps);
-        }
-    }
-
-    private static List<Ingrediente> leerIngredientes(PreparedStatement ps) throws SQLException {
-        try (ResultSet rs = ps.executeQuery()) {
-            List<Ingrediente> ingredientes = new ArrayList<>();
-            while (rs.next()) {
-                ingredientes.add(mapear(rs));
-            }
-            // Copia que no se puede modificar: quien la recibe no puede cambiar la lista
-            return List.copyOf(ingredientes);
-        }
+        return consultar(sql, JdbcIngredienteDao::mapear, parametro).stream().findFirst();
     }
 
     private static Ingrediente mapear(ResultSet rs) throws SQLException {

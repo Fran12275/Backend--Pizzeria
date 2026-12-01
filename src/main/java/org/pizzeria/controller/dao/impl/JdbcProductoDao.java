@@ -14,13 +14,18 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import static org.pizzeria.controller.dao.impl.JdbcUtils.asignarParametros;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.consultar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.ejecutar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.existe;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.insertar;
 
 // Herencia Joined: los datos comunes en producto y los de cada tipo en pizza, pasta o bebida, con el mismo id
 public final class JdbcProductoDao implements ProductoDao {
@@ -117,29 +122,14 @@ public final class JdbcProductoDao implements ProductoDao {
 
     @Override
     public List<Ingrediente> findIngredientesByProducto(long productoId) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SELECT_INGREDIENTES)) {
-            ps.setLong(1, productoId);
-            try (ResultSet rs = ps.executeQuery()) {
-                List<Ingrediente> ingredientes = new ArrayList<>();
-                while (rs.next()) {
-                    ingredientes.add(new Ingrediente(rs.getLong("id"), rs.getString("nombre"), rs.getInt("stock")));
-                }
-                // Copia que no se puede modificar: quien la recibe no puede cambiar la lista
-                return List.copyOf(ingredientes);
-            }
-        }
+        return consultar(SELECT_INGREDIENTES,
+                rs -> new Ingrediente(rs.getLong("id"), rs.getString("nombre"), rs.getInt("stock")),
+                productoId);
     }
 
     @Override
     public boolean estaEnUso(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SELECT_EN_USO)) {
-            ps.setLong(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next();
-            }
-        }
+        return existe(SELECT_EN_USO, id);
     }
 
     // El tipo no cambia (lo comprueba el controlador). Tamanos e ingredientes se sustituyen enteros, en la misma transaccion
@@ -159,17 +149,11 @@ public final class JdbcProductoDao implements ProductoDao {
     // Una sola sentencia (el resto lo borra el CASCADE): no hace falta transaccion
     @Override
     public void delete(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection()) {
-            ejecutar(conn, DELETE, id);
-        }
+        ejecutar(DELETE, id);
     }
 
     private static long insertarProducto(Connection conn, Producto producto) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(INSERT_PRODUCTO, Statement.RETURN_GENERATED_KEYS)) {
-            ps.setString(1, producto.getNombre());
-            ps.executeUpdate();
-            return leerIdGenerado(ps);
-        }
+        return insertar(conn, INSERT_PRODUCTO, producto.getNombre());
     }
 
     private static void insertarSubtabla(Connection conn, long id, Producto producto) throws SQLException {
@@ -305,28 +289,6 @@ public final class JdbcProductoDao implements ProductoDao {
                 return new Bebida(id, nombre, configuraciones);
             }
             throw new SQLException("El producto " + id + " no tiene fila en pizza, pasta ni bebida");
-        }
-    }
-
-    private static void ejecutar(Connection conn, String sql, Object... parametros) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            asignarParametros(ps, parametros);
-            ps.executeUpdate();
-        }
-    }
-
-    private static void asignarParametros(PreparedStatement ps, Object... parametros) throws SQLException {
-        for (int i = 0; i < parametros.length; i++) {
-            ps.setObject(i + 1, parametros[i]);
-        }
-    }
-
-    private static long leerIdGenerado(PreparedStatement ps) throws SQLException {
-        try (ResultSet claves = ps.getGeneratedKeys()) {
-            if (!claves.next()) {
-                throw new SQLException("MySQL no ha devuelto el id del producto guardado");
-            }
-            return claves.getLong(1);
         }
     }
 }

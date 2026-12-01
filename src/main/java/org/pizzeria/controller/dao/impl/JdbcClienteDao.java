@@ -4,14 +4,15 @@ import org.pizzeria.controller.dao.ClienteDao;
 import org.pizzeria.model.Cliente;
 import org.pizzeria.utils.DatabaseConf;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+
+import static org.pizzeria.controller.dao.impl.JdbcUtils.consultar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.ejecutar;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.existe;
+import static org.pizzeria.controller.dao.impl.JdbcUtils.insertar;
 
 public final class JdbcClienteDao implements ClienteDao {
 
@@ -39,15 +40,14 @@ public final class JdbcClienteDao implements ClienteDao {
         return INSTANCIA;
     }
 
+    // Direccion y telefono pueden ser null: se guardan como NULL
     @Override
     public void save(Cliente cliente) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
-            try (PreparedStatement ps = conn.prepareStatement(INSERT, Statement.RETURN_GENERATED_KEYS)) {
-                asignarDatos(ps, cliente);
-                ps.executeUpdate();
-                // Lo ultimo: si el cliente ya tenia id, setId lanza IllegalStateException y el rollback deshace el INSERT
-                cliente.setId(leerIdGenerado(ps));
-            }
+            long id = insertar(conn, INSERT, cliente.getDni(), cliente.getNombre(), cliente.getDireccion(),
+                    cliente.getTelefono(), cliente.getEmail(), cliente.getPassword());
+            // Lo ultimo: si el cliente ya tenia id, setId lanza IllegalStateException y el rollback deshace el INSERT
+            cliente.setId(id);
         });
     }
 
@@ -58,28 +58,19 @@ public final class JdbcClienteDao implements ClienteDao {
 
     @Override
     public List<Cliente> findAll() throws SQLException {
-        return buscar(SELECT_ALL);
+        return consultar(SELECT_ALL, JdbcClienteDao::mapear);
     }
 
-    // Una sola sentencia: MySQL la hace entera o no la hace, asi que no hace falta transaccion
+    // El ultimo "?" es el del WHERE: solo cambia la fila de este cliente
     @Override
     public void update(Cliente cliente) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(UPDATE)) {
-            asignarDatos(ps, cliente);
-            // El septimo "?" es el del WHERE: solo cambia la fila de este cliente
-            ps.setLong(7, cliente.getId());
-            ps.executeUpdate();
-        }
+        ejecutar(UPDATE, cliente.getDni(), cliente.getNombre(), cliente.getDireccion(),
+                cliente.getTelefono(), cliente.getEmail(), cliente.getPassword(), cliente.getId());
     }
 
     @Override
     public void delete(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(DELETE)) {
-            ps.setLong(1, id);
-            ps.executeUpdate();
-        }
+        ejecutar(DELETE, id);
     }
 
     @Override
@@ -94,57 +85,11 @@ public final class JdbcClienteDao implements ClienteDao {
 
     @Override
     public boolean tienePedidos(long id) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SELECT_CON_PEDIDOS)) {
-            ps.setLong(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next();
-            }
-        }
-    }
-
-    // Direccion y telefono pueden ser null: setString con null guarda NULL en la columna
-    private static void asignarDatos(PreparedStatement ps, Cliente cliente) throws SQLException {
-        ps.setString(1, cliente.getDni());
-        ps.setString(2, cliente.getNombre());
-        ps.setString(3, cliente.getDireccion());
-        ps.setString(4, cliente.getTelefono());
-        ps.setString(5, cliente.getEmail());
-        ps.setString(6, cliente.getPassword());
-    }
-
-    private static long leerIdGenerado(PreparedStatement ps) throws SQLException {
-        try (ResultSet claves = ps.getGeneratedKeys()) {
-            if (!claves.next()) {
-                throw new SQLException("MySQL no ha devuelto el id del cliente guardado");
-            }
-            return claves.getLong(1);
-        }
+        return existe(SELECT_CON_PEDIDOS, id);
     }
 
     private static Optional<Cliente> buscarUno(String sql, Object parametro) throws SQLException {
-        return buscar(sql, parametro).stream().findFirst();
-    }
-
-    private static List<Cliente> buscar(String sql, Object... parametros) throws SQLException {
-        try (Connection conn = DatabaseConf.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            for (int i = 0; i < parametros.length; i++) {
-                ps.setObject(i + 1, parametros[i]);
-            }
-            return leerClientes(ps);
-        }
-    }
-
-    private static List<Cliente> leerClientes(PreparedStatement ps) throws SQLException {
-        try (ResultSet rs = ps.executeQuery()) {
-            List<Cliente> clientes = new ArrayList<>();
-            while (rs.next()) {
-                clientes.add(mapear(rs));
-            }
-            // Copia que no se puede modificar: quien la recibe no puede cambiar la lista
-            return List.copyOf(clientes);
-        }
+        return consultar(sql, JdbcClienteDao::mapear, parametro).stream().findFirst();
     }
 
     private static Cliente mapear(ResultSet rs) throws SQLException {
