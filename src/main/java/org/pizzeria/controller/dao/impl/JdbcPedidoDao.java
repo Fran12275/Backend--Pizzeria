@@ -292,14 +292,13 @@ public final class JdbcPedidoDao implements PedidoDao {
                 columnaAMetodoPago(rs.getString("metodo_pago")));
     }
 
-    // Un pedido sin pagar (pendiente o cancelado) no tiene metodo de pago: la columna queda NULL
+    // Un pedido sin pagar (pendiente o cancelado) no tiene metodo de pago: la columna queda NULL.
+    // Pagable es sealed: solo puede ser tarjeta o efectivo, asi que no hace falta default y este metodo no falla
     private static String metodoPagoAColumna(Pagable metodoPago) {
         return switch (metodoPago) {
             case null -> null;
             case PagoConTarjeta tarjeta -> "TARJETA";
             case PagoEnEfectivo efectivo -> "EFECTIVO";
-            default -> throw new IllegalArgumentException(
-                    "Método de pago desconocido: " + metodoPago.getClass().getSimpleName());
         };
     }
 

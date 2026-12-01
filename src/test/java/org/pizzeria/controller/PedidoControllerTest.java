@@ -84,7 +84,7 @@ class PedidoControllerTest {
     /**
      * Pagable de prueba que solo registra la última cantidad cobrada,
      * para poder comprobar que finalizarPedido() llega a invocar el cobro real.
-     * Hereda de PagoConTarjeta para que MySQL pueda guardarlo como TARJETA.
+     * Pagable es sealed (solo tarjeta o efectivo): hereda de PagoConTarjeta y MySQL lo guarda como TARJETA.
      */
     private static class PagableFalso extends PagoConTarjeta {
         BigDecimal cantidadCobrada;
@@ -486,6 +486,20 @@ class PedidoControllerTest {
 
             assertInstanceOf(PagoConTarjeta.class, pedidoController.buscarPorId(conTarjeta).getPagable());
             assertInstanceOf(PagoEnEfectivo.class, pedidoController.buscarPorId(enEfectivo).getPagable());
+        }
+
+        @Test
+        @DisplayName("un pago que hereda de PagoConTarjeta cobra y queda guardado como TARJETA, con el pedido FINALIZADO")
+        void subclaseDeTarjetaSeGuardaComoTarjeta() throws Exception {
+            long pedidoId = pedidoController.addLineaPedido(clienteId, margaritaId, 2, Size.PEQUENYA).getPedido().getId();
+            PagableFalso pagable = new PagableFalso();
+
+            pedidoController.finalizarPedido(cliente, pagable);
+
+            Pedido leido = pedidoController.buscarPorId(pedidoId);
+            assertEquals(new BigDecimal("17.00"), pagable.cantidadCobrada);
+            assertEquals(EstadoPedido.FINALIZADO, leido.getEstado());
+            assertInstanceOf(PagoConTarjeta.class, leido.getPagable());
         }
 
         @Test

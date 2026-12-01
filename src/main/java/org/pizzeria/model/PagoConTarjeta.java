@@ -3,7 +3,8 @@ package org.pizzeria.model;
 import java.math.BigDecimal;
 import java.util.Locale;
 
-public class PagoConTarjeta implements Pagable{
+// non-sealed: se puede heredar (lo hace el pago falso de los tests) y la subclase sigue siendo un pago con tarjeta
+public non-sealed class PagoConTarjeta implements Pagable{
 
     @Override
     public void pagar(BigDecimal cantidad) {

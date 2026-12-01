@@ -3,7 +3,8 @@ package org.pizzeria.model;
 import java.math.BigDecimal;
 import java.util.Locale;
 
-public class PagoEnEfectivo implements Pagable{
+// non-sealed, igual que PagoConTarjeta: una subclase sigue siendo un pago en efectivo
+public non-sealed class PagoEnEfectivo implements Pagable{
 
     @Override
     public void pagar(BigDecimal cantidad) {
