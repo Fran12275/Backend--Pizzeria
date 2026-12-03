@@ -29,6 +29,15 @@ import static org.pizzeria.controller.dao.impl.JdbcUtils.asignarParametros;
 import static org.pizzeria.controller.dao.impl.JdbcUtils.ejecutar;
 import static org.pizzeria.controller.dao.impl.JdbcUtils.insertar;
 
+/**
+ * Implementación JDBC de {@link PedidoDao} sobre las tablas {@code pedido} y {@code linea_pedido}.
+ * <p>
+ * Para leer pedidos se hacen dos consultas (líneas y pedidos con su cliente) más la lectura del
+ * catálogo con {@link JdbcProductoDao}, se lea un pedido o se lean todos. Las escrituras de varias
+ * sentencias van en transacción.
+ * <p>
+ * Es un singleton: la única instancia se crea al cargar la clase.
+ */
 public final class JdbcPedidoDao implements PedidoDao {
 
     // Singleton: la unica instancia se crea al cargar la clase, asi no hay problemas con varios hilos
@@ -54,8 +63,13 @@ public final class JdbcPedidoDao implements PedidoDao {
     private static final String SELECT_LINEAS =
             "SELECT id, pedido_id, producto_id, cantidad, size, precio_unitario FROM linea_pedido";
 
-    // Lo que se anade a las dos consultas para leer todos los pedidos, uno por id, los de un cliente, los de un estado
-    // o el pendiente de un cliente
+    /**
+     * Lo que se añade a las dos consultas para leer todos los pedidos, uno por id, los de un cliente,
+     * los de un estado o el pendiente de un cliente.
+     *
+     * @param pedidos WHERE para la consulta de pedidos
+     * @param lineas  WHERE para la consulta de líneas
+     */
     private record Filtro(String pedidos, String lineas) {
     }
 
@@ -75,14 +89,25 @@ public final class JdbcPedidoDao implements PedidoDao {
     // Los productos de las lineas los lee su propio DAO
     private final ProductoDao productoDao = JdbcProductoDao.getInstance();
 
+    /**
+     * Constructor privado: se usa la instancia única de {@link #getInstance()}.
+     */
     private JdbcPedidoDao() {
     }
 
+    /**
+     * @return la única instancia del DAO (singleton)
+     */
     public static JdbcPedidoDao getInstance() {
         return INSTANCIA;
     }
 
-    // El pedido y sus lineas en una transaccion: si una linea falla, tampoco queda el pedido
+    /**
+     * {@inheritDoc}
+     * <p>
+     * El pedido y sus líneas en una transacción: si una línea falla, tampoco queda el pedido.
+     * Los ids se ponen lo último: si el pedido ya tenía id, el rollback lo deshace todo.
+     */
     @Override
     public void save(Pedido pedido) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
@@ -97,31 +122,49 @@ public final class JdbcPedidoDao implements PedidoDao {
         });
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Optional<Pedido> findById(long id) throws SQLException {
         return buscar(POR_ID, id).stream().findFirst();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public List<Pedido> findAll() throws SQLException {
         return buscar(TODOS);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Optional<Pedido> findPendienteByCliente(long clienteId) throws SQLException {
         return buscar(PENDIENTE_POR_CLIENTE, clienteId).stream().findFirst();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public List<Pedido> findByCliente(long clienteId) throws SQLException {
         return buscar(POR_CLIENTE, clienteId);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public List<Pedido> findByEstado(EstadoPedido estado) throws SQLException {
         return buscar(POR_ESTADO, estado.name());
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public List<LineaPedido> findLineasByPedido(long pedidoId) throws SQLException {
         Map<Long, Producto> productos = leerProductos();
@@ -130,21 +173,34 @@ public final class JdbcPedidoDao implements PedidoDao {
         }
     }
 
-    // Estado, total y metodo de pago: las lineas se guardan con addLinea y se borran con removeLinea.
-    // Una sola sentencia: no hace falta transaccion
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Guarda estado, total y método de pago. Las líneas se guardan con {@link #addLinea} y se borran
+     * con {@link #removeLinea}. Una sola sentencia: no hace falta transacción.
+     */
     @Override
     public void update(Pedido pedido) throws SQLException {
         ejecutar(UPDATE, pedido.getEstado().name(), pedido.getPrecioTotal(),
                 metodoPagoAColumna(pedido.getPagable()), pedido.getId());
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Sus líneas se borran con él ({@code ON DELETE CASCADE}).
+     */
     @Override
     public void delete(long id) throws SQLException {
         ejecutar(DELETE, id);
     }
 
-    // Si el pedido todavia no esta guardado (id 0), save lo guarda con sus lineas, entre ellas esta, en una transaccion.
-    // Si ya lo esta, se guardan la linea y su total nuevo
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Si el pedido todavía no está guardado (id 0), {@link #save} lo guarda con todas sus líneas, entre
+     * ellas esta. Si ya lo está, se guardan la línea y su total nuevo.
+     */
     @Override
     public void addLinea(LineaPedido linea) throws SQLException {
         Pedido pedido = pedidoDe(linea);
@@ -155,6 +211,9 @@ public final class JdbcPedidoDao implements PedidoDao {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void removeLinea(Pedido pedido, LineaPedido linea) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
@@ -163,24 +222,53 @@ public final class JdbcPedidoDao implements PedidoDao {
         });
     }
 
+    /**
+     * Inserta la fila del pedido. El estado no va en el INSERT (MySQL pone PENDIENTE por defecto)
+     * y el método de pago tampoco (queda NULL hasta pagar).
+     *
+     * @param conn   conexión de la transacción
+     * @param pedido pedido a guardar
+     * @return el id generado
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static long insertarPedido(Connection conn, Pedido pedido) throws SQLException {
         return insertar(conn, INSERT_PEDIDO, new Timestamp(pedido.getFecha().getTime()), pedido.getPrecioTotal(),
                 pedido.getCliente().getId());
     }
 
-    // El tamano es NULL en la pasta. Tamano y precio se copian: son los del momento de pedirla
+    /**
+     * Inserta una línea. El tamaño es NULL en la pasta. Tamaño y precio se copian: son los del momento de pedirla.
+     *
+     * @param conn     conexión de la transacción
+     * @param pedidoId id del pedido al que pertenece
+     * @param linea    línea a guardar
+     * @return el id generado
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static long insertarLinea(Connection conn, long pedidoId, LineaPedido linea) throws SQLException {
         return insertar(conn, INSERT_LINEA, pedidoId, linea.getProducto().getId(), linea.getCantidad(),
                 linea.getSize().map(Size::name).orElse(null), linea.getPrecioUnitario());
     }
 
+    /**
+     * Pone a cada línea el id que generó MySQL, en el mismo orden.
+     *
+     * @param lineas líneas del pedido
+     * @param ids    ids generados, en el mismo orden que las líneas
+     */
     private static void ponerIds(List<LineaPedido> lineas, List<Long> ids) {
         for (int i = 0; i < lineas.size(); i++) {
             lineas.get(i).setId(ids.get(i));
         }
     }
 
-    // El pedido asociado sale de la propia linea: tiene que haberse anadido antes con Pedido.agregarLinea
+    /**
+     * Devuelve el pedido de la línea: tiene que haberse añadido antes con {@code Pedido.agregarLinea}.
+     *
+     * @param linea línea a guardar
+     * @return su pedido
+     * @throws IllegalArgumentException si la línea es {@code null} o no está en ningún pedido
+     */
     private static Pedido pedidoDe(LineaPedido linea) {
         if (linea == null) {
             throw new IllegalArgumentException("La línea de pedido no puede ser null");
@@ -191,7 +279,14 @@ public final class JdbcPedidoDao implements PedidoDao {
         return linea.getPedido();
     }
 
-    // La linea y el total nuevo van juntos: si uno falla, el otro tampoco se guarda
+    /**
+     * Guarda una línea en un pedido ya guardado y actualiza su total. Van juntos en una transacción:
+     * si uno falla, el otro tampoco se guarda.
+     *
+     * @param pedido pedido ya guardado (con el total ya recalculado)
+     * @param linea  línea nueva
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static void insertarLineaYTotal(Pedido pedido, LineaPedido linea) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
             long idLinea = insertarLinea(conn, pedido.getId(), linea);
@@ -200,7 +295,15 @@ public final class JdbcPedidoDao implements PedidoDao {
         });
     }
 
-    // Dos consultas, se lea uno o se lean todos: lineas y pedidos (con su cliente). Los productos, de su DAO
+    /**
+     * Lee pedidos con dos consultas, se lea uno o se lean todos: líneas y pedidos (con su cliente).
+     * Los productos se leen antes con su DAO.
+     *
+     * @param filtro     qué pedidos leer
+     * @param parametros valores de los {@code ?} del filtro
+     * @return los pedidos encontrados, ordenados por id
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private List<Pedido> buscar(Filtro filtro, Object... parametros) throws SQLException {
         Map<Long, Producto> productos = leerProductos();
         try (Connection conn = DatabaseConf.getConnection()) {
@@ -209,7 +312,12 @@ public final class JdbcPedidoDao implements PedidoDao {
         }
     }
 
-    // El catalogo entero en tres consultas, en vez de una por cada linea
+    /**
+     * Lee el catálogo entero de una vez, en vez de un producto por cada línea.
+     *
+     * @return los productos indexados por id
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private Map<Long, Producto> leerProductos() throws SQLException {
         Map<Long, Producto> porId = new HashMap<>();
         for (Producto producto : productoDao.findAll()) {
@@ -218,7 +326,17 @@ public final class JdbcPedidoDao implements PedidoDao {
         return porId;
     }
 
-    // Ordenadas por id: cada pedido recupera sus lineas en el orden en que se anadieron
+    /**
+     * Lee las líneas y las agrupa por pedido. Ordenadas por id: cada pedido recupera sus líneas en el
+     * orden en que se añadieron.
+     *
+     * @param conn       conexión abierta
+     * @param filtro     qué líneas leer
+     * @param productos  catálogo indexado por id, para poner el producto de cada línea
+     * @param parametros valores de los {@code ?} del filtro
+     * @return las líneas de cada pedido, por id de pedido
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static Map<Long, List<LineaPedido>> leerLineas(Connection conn, Filtro filtro, Map<Long, Producto> productos,
                                                            Object... parametros) throws SQLException {
         Map<Long, List<LineaPedido>> porPedido = new HashMap<>();
@@ -234,6 +352,16 @@ public final class JdbcPedidoDao implements PedidoDao {
         return porPedido;
     }
 
+    /**
+     * Lee los pedidos con su cliente (JOIN) y les pone sus líneas.
+     *
+     * @param conn       conexión abierta
+     * @param filtro     qué pedidos leer
+     * @param lineas     líneas de cada pedido, por id de pedido
+     * @param parametros valores de los {@code ?} del filtro
+     * @return los pedidos, en una lista que no se puede modificar
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static List<Pedido> leerPedidos(Connection conn, Filtro filtro, Map<Long, List<LineaPedido>> lineas,
                                             Object... parametros) throws SQLException {
         List<Pedido> pedidos = new ArrayList<>();
@@ -249,7 +377,14 @@ public final class JdbcPedidoDao implements PedidoDao {
         return List.copyOf(pedidos);
     }
 
-    // El precio es el que se guardo al pedirla, no el que tenga ahora el producto
+    /**
+     * Crea una línea con la fila actual. El precio es el que se guardó al pedirla, no el que tenga ahora el producto.
+     *
+     * @param rs        resultado colocado en la fila
+     * @param productos catálogo indexado por id
+     * @return la línea leída
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static LineaPedido mapearLinea(ResultSet rs, Map<Long, Producto> productos) throws SQLException {
         String size = rs.getString("size");
         return new LineaPedido(
@@ -260,6 +395,14 @@ public final class JdbcPedidoDao implements PedidoDao {
                 rs.getBigDecimal("precio_unitario"));
     }
 
+    /**
+     * Crea un pedido (con su cliente) con la fila actual.
+     *
+     * @param rs     resultado colocado en la fila
+     * @param lineas líneas del pedido
+     * @return el pedido leído
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static Pedido mapearPedido(ResultSet rs, List<LineaPedido> lineas) throws SQLException {
         Cliente cliente = new Cliente(
                 rs.getLong("cliente_id"),
@@ -279,8 +422,14 @@ public final class JdbcPedidoDao implements PedidoDao {
                 columnaAMetodoPago(rs.getString("metodo_pago")));
     }
 
-    // Un pedido sin pagar (pendiente o cancelado) no tiene metodo de pago: la columna queda NULL.
-    // Pagable es sealed: solo puede ser tarjeta o efectivo, asi que no hace falta default y este metodo no falla
+    /**
+     * Convierte el método de pago en el valor de la columna {@code metodo_pago}. Un pedido sin pagar
+     * (pendiente o cancelado) no tiene método de pago: la columna queda NULL. {@link Pagable} es
+     * {@code sealed}: solo puede ser tarjeta o efectivo, así que no hace falta {@code default}.
+     *
+     * @param metodoPago método de pago, o {@code null}
+     * @return "TARJETA", "EFECTIVO" o {@code null}
+     */
     private static String metodoPagoAColumna(Pagable metodoPago) {
         return switch (metodoPago) {
             case null -> null;
@@ -289,7 +438,14 @@ public final class JdbcPedidoDao implements PedidoDao {
         };
     }
 
-    // El ENUM de MySQL solo admite TARJETA o EFECTIVO: el default no deberia llegar a ejecutarse nunca
+    /**
+     * Convierte el valor de la columna {@code metodo_pago} en el método de pago. El ENUM de MySQL solo
+     * admite TARJETA o EFECTIVO: el {@code default} no debería ejecutarse nunca.
+     *
+     * @param metodoPago valor de la columna, o {@code null}
+     * @return el método de pago, o {@code null} si el pedido no se ha pagado
+     * @throws SQLException si la columna tiene un valor desconocido
+     */
     private static Pagable columnaAMetodoPago(String metodoPago) throws SQLException {
         return switch (metodoPago) {
             case null -> null;

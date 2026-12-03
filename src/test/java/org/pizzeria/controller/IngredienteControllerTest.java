@@ -20,6 +20,14 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * Tests de {@code IngredienteController}: alta, búsquedas, listado, actualización y borrado.
+ * <p>
+ * Necesita MySQL en marcha con el esquema {@code pizzeria-jdbc} (ver {@code DatabaseConf}).
+ * Antes de cada test se borran y se vuelven a crear las tablas, así cada test empieza desde cero.
+ * Cada clase {@code @Nested} agrupa los tests de un método; el {@code @DisplayName} de cada test
+ * explica qué comprueba.
+ */
 class IngredienteControllerTest {
 
     private IngredienteController ingredienteController;

@@ -27,7 +27,18 @@ import static org.pizzeria.controller.dao.impl.JdbcUtils.ejecutar;
 import static org.pizzeria.controller.dao.impl.JdbcUtils.existe;
 import static org.pizzeria.controller.dao.impl.JdbcUtils.insertar;
 
-// Herencia Joined: los datos comunes en producto y los de cada tipo en pizza, pasta o bebida, con el mismo id
+/**
+ * Implementación JDBC de {@link ProductoDao}.
+ * <p>
+ * Herencia <i>Joined</i>: los datos comunes en {@code producto} y los de cada tipo en {@code pizza},
+ * {@code pasta} o {@code bebida}, con el mismo id. Los precios por tamaño van en {@code configuracion}
+ * y los ingredientes en {@code producto_ingrediente}.
+ * <p>
+ * Para leer, una sola consulta con LEFT JOIN trae el producto con su subtabla, tamaños e ingredientes.
+ * Para escribir, todas las tablas se tocan en una transacción.
+ * <p>
+ * Es un singleton: la única instancia se crea al cargar la clase.
+ */
 public final class JdbcProductoDao implements ProductoDao {
 
     // Singleton: la unica instancia se crea al cargar la clase, asi no hay problemas con varios hilos
@@ -85,14 +96,25 @@ public final class JdbcProductoDao implements ProductoDao {
     // MySQL compara los textos sin distinguir mayusculas (utf8mb4_0900_ai_ci): MARGARITA encuentra a Margarita
     private static final String POR_NOMBRE = " WHERE p.nombre = ?";
 
+    /**
+     * Constructor privado: se usa la instancia única de {@link #getInstance()}.
+     */
     private JdbcProductoDao() {
     }
 
+    /**
+     * @return la única instancia del DAO (singleton)
+     */
     public static JdbcProductoDao getInstance() {
         return INSTANCIA;
     }
 
-    // Producto, subtabla, tamanos e ingredientes en una transaccion: si algo falla no queda nada a medias
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Producto, subtabla, tamaños e ingredientes en una transacción: si algo falla no queda nada a medias.
+     * El id se pone lo último: si el producto ya tenía id, el rollback lo deshace todo.
+     */
     @Override
     public void save(Producto producto) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
@@ -105,21 +127,33 @@ public final class JdbcProductoDao implements ProductoDao {
         });
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Optional<Producto> findById(long id) throws SQLException {
         return buscar(POR_ID, id).stream().findFirst();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public List<Producto> findAll() throws SQLException {
         return buscar(TODOS);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public Optional<Producto> findByNombre(String nombre) throws SQLException {
         return buscar(POR_NOMBRE, nombre).stream().findFirst();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public List<Ingrediente> findIngredientesByProducto(long productoId) throws SQLException {
         return consultar(SELECT_INGREDIENTES,
@@ -127,12 +161,20 @@ public final class JdbcProductoDao implements ProductoDao {
                 productoId);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public boolean estaEnUso(long id) throws SQLException {
         return existe(SELECT_EN_USO, id);
     }
 
-    // El tipo no cambia (lo comprueba el controlador). Tamanos e ingredientes se sustituyen enteros, en la misma transaccion
+    /**
+     * {@inheritDoc}
+     * <p>
+     * El tipo no cambia (lo comprueba el controlador). Tamaños e ingredientes se borran y se vuelven
+     * a insertar enteros, en la misma transacción.
+     */
     @Override
     public void update(Producto producto) throws SQLException {
         DatabaseConf.enTransaccion(conn -> {
@@ -146,16 +188,38 @@ public final class JdbcProductoDao implements ProductoDao {
         });
     }
 
-    // Una sola sentencia (el resto lo borra el CASCADE): no hace falta transaccion
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Una sola sentencia: su fila de pizza, pasta o bebida, sus tamaños y sus ingredientes se borran
+     * solos ({@code ON DELETE CASCADE}), así que no hace falta transacción.
+     */
     @Override
     public void delete(long id) throws SQLException {
         ejecutar(DELETE, id);
     }
 
+    /**
+     * Inserta la fila común en {@code producto}.
+     *
+     * @param conn     conexión de la transacción
+     * @param producto producto a guardar
+     * @return el id generado
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static long insertarProducto(Connection conn, Producto producto) throws SQLException {
         return insertar(conn, INSERT_PRODUCTO, producto.getNombre());
     }
 
+    /**
+     * Inserta la fila de su tipo en {@code pizza}, {@code pasta} o {@code bebida}, con el mismo id.
+     *
+     * @param conn     conexión de la transacción
+     * @param id       id del producto
+     * @param producto producto a guardar
+     * @throws IllegalArgumentException si el tipo de producto no se conoce
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static void insertarSubtabla(Connection conn, long id, Producto producto) throws SQLException {
         switch (producto) {
             case Pizza pizza -> ejecutar(conn, INSERT_PIZZA, id, pizza.isVegano());
@@ -165,7 +229,14 @@ public final class JdbcProductoDao implements ProductoDao {
         }
     }
 
-    // La bebida solo tiene el id en su tabla: no hay nada que cambiar
+    /**
+     * Actualiza los datos propios del tipo (vegano y, en la pasta, el precio).
+     * La bebida solo tiene el id en su tabla: no hay nada que cambiar.
+     *
+     * @param conn     conexión de la transacción
+     * @param producto producto con los datos nuevos
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static void actualizarSubtabla(Connection conn, Producto producto) throws SQLException {
         if (producto instanceof Pizza pizza) {
             ejecutar(conn, UPDATE_PIZZA, pizza.isVegano(), pizza.getId());
@@ -174,20 +245,39 @@ public final class JdbcProductoDao implements ProductoDao {
         }
     }
 
+    /**
+     * Inserta una fila en {@code configuracion} por cada tamaño con su precio.
+     *
+     * @param conn       conexión de la transacción
+     * @param productoId id del producto
+     * @param producto   pizza o bebida (la pasta no tiene tamaños y no inserta nada)
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static void insertarConfiguraciones(Connection conn, long productoId, Producto producto) throws SQLException {
         for (Map.Entry<Size, BigDecimal> configuracion : configuracionesDe(producto).entrySet()) {
             ejecutar(conn, INSERT_CONFIGURACION, productoId, configuracion.getKey().name(), configuracion.getValue());
         }
     }
 
-    // Si un ingrediente no esta en la tabla ingrediente, la clave foranea lo rechaza y la transaccion se deshace
+    /**
+     * Inserta una fila en {@code producto_ingrediente} por cada ingrediente. Si un ingrediente no está
+     * en la tabla {@code ingrediente}, la clave foránea lo rechaza y la transacción se deshace.
+     *
+     * @param conn       conexión de la transacción
+     * @param productoId id del producto
+     * @param producto   pizza o pasta (la bebida no tiene ingredientes)
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static void insertarIngredientes(Connection conn, long productoId, Producto producto) throws SQLException {
         for (Ingrediente ingrediente : ingredientesDe(producto)) {
             ejecutar(conn, INSERT_INGREDIENTE, productoId, ingrediente.getId());
         }
     }
 
-    // La pasta no tiene tamanos: solo un precio, que va en su tabla
+    /**
+     * @param producto producto del que se quieren los tamaños
+     * @return los precios por tamaño de una pizza o una bebida; vacío para la pasta, que tiene un solo precio en su tabla
+     */
     private static Map<Size, BigDecimal> configuracionesDe(Producto producto) {
         return switch (producto) {
             case Pizza pizza -> pizza.getConfiguraciones();
@@ -196,7 +286,10 @@ public final class JdbcProductoDao implements ProductoDao {
         };
     }
 
-    // La bebida no tiene ingredientes
+    /**
+     * @param producto producto del que se quieren los ingredientes
+     * @return los ingredientes de una pizza o una pasta; vacía para la bebida
+     */
     private static List<Ingrediente> ingredientesDe(Producto producto) {
         return switch (producto) {
             case Pizza pizza -> pizza.getIngredientes();
@@ -205,7 +298,15 @@ public final class JdbcProductoDao implements ProductoDao {
         };
     }
 
-    // Una sola consulta, se lea uno o se lean todos: producto, subtabla, tamanos e ingredientes llegan juntos (JOIN)
+    /**
+     * Lee productos con una sola consulta, se lea uno o se lean todos: producto, subtabla, tamaños
+     * e ingredientes llegan juntos (JOIN).
+     *
+     * @param filtro     WHERE que se añade a la consulta ({@code TODOS}, {@code POR_ID} o {@code POR_NOMBRE})
+     * @param parametros valores de los {@code ?} del filtro
+     * @return los productos encontrados
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static List<Producto> buscar(String filtro, Object... parametros) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection();
              PreparedStatement ps = conn.prepareStatement(SELECT_PRODUCTOS + filtro + ORDEN)) {
@@ -216,7 +317,14 @@ public final class JdbcProductoDao implements ProductoDao {
         }
     }
 
-    // Cada producto ocupa varias filas seguidas (una por tamano e ingrediente): se juntan y despues se crea el producto
+    /**
+     * Cada producto ocupa varias filas seguidas (una por tamaño e ingrediente): se juntan en un
+     * {@code ProductoLeido} y después se crea el producto.
+     *
+     * @param rs resultado de la consulta
+     * @return los productos, en una lista que no se puede modificar
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static List<Producto> leerProductos(ResultSet rs) throws SQLException {
         Map<Long, ProductoLeido> leidos = new LinkedHashMap<>();
         while (rs.next()) {
@@ -235,8 +343,11 @@ public final class JdbcProductoDao implements ProductoDao {
         return List.copyOf(productos);
     }
 
-    // Un producto mientras se leen sus filas. Nombre y subtabla son iguales en todas: se toman de la primera.
-    // Tamanos e ingredientes se repiten en varias filas: el EnumMap y el LinkedHashMap por id guardan cada uno una sola vez
+    /**
+     * Un producto mientras se leen sus filas. Nombre y subtabla son iguales en todas: se toman de la primera.
+     * Tamaños e ingredientes se repiten en varias filas: el {@code EnumMap} y el {@code LinkedHashMap} por id
+     * guardan cada uno una sola vez.
+     */
     private static final class ProductoLeido {
         private final long id;
         private final String nombre;
@@ -249,7 +360,13 @@ public final class JdbcProductoDao implements ProductoDao {
         // Por id y en el orden en que llegan, que es el orden en que se guardaron (ORDER BY pi.id)
         private final Map<Long, Ingrediente> ingredientes = new LinkedHashMap<>();
 
-        // La subtabla que tiene fila dice el tipo. Solo una de las dos columnas de vegano tiene valor: la otra es NULL (false)
+        /**
+         * Lee los datos que son iguales en todas las filas del producto. La subtabla que tiene fila dice
+         * el tipo. Solo una de las dos columnas de vegano tiene valor: la otra es NULL ({@code false}).
+         *
+         * @param rs resultado colocado en la primera fila del producto
+         * @throws SQLException si falla el acceso a la base de datos
+         */
         private ProductoLeido(ResultSet rs) throws SQLException {
             id = rs.getLong("id");
             nombre = rs.getString("nombre");
@@ -260,7 +377,13 @@ public final class JdbcProductoDao implements ProductoDao {
             precioPasta = rs.getBigDecimal("pasta_precio");
         }
 
-        // La pasta no tiene tamanos y la bebida no tiene ingredientes: en sus filas esas columnas vienen a NULL
+        /**
+         * Añade el tamaño y el ingrediente de una fila. La pasta no tiene tamaños y la bebida no tiene
+         * ingredientes: en sus filas esas columnas vienen a NULL.
+         *
+         * @param rs resultado colocado en una fila del producto
+         * @throws SQLException si falla el acceso a la base de datos
+         */
         private void anadirFila(ResultSet rs) throws SQLException {
             String size = rs.getString("size");
             if (size != null) {
@@ -273,6 +396,12 @@ public final class JdbcProductoDao implements ProductoDao {
             }
         }
 
+        /**
+         * Crea la Pizza, Pasta o Bebida con todo lo leído.
+         *
+         * @return el producto
+         * @throws SQLException si el producto no tiene fila en ninguna subtabla
+         */
         private Producto crear() throws SQLException {
             List<Ingrediente> listaIngredientes = List.copyOf(ingredientes.values());
             if (esPizza) {

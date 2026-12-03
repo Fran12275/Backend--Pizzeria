@@ -15,6 +15,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Tests de la conexión y las transacciones ({@code DatabaseConf}) y del esquema de la base de datos
+ * ({@code EsquemaBaseDatos}): comprueba directamente con SQL
+ * que las restricciones de las tablas (NOT NULL, UNIQUE, CHECK, claves foráneas, CASCADE y RESTRICT)
+ * funcionan como se espera.
+ * <p>
+ * Necesita MySQL en marcha con el esquema {@code pizzeria-jdbc} (ver {@code DatabaseConf}).
+ * Antes de cada test se borran y se vuelven a crear las tablas, así cada test empieza desde cero.
+ * Cada clase {@code @Nested} agrupa los tests de un método; el {@code @DisplayName} de cada test
+ * explica qué comprueba.
+ */
 class BaseDatosTest {
 
     // Sin direccion ni telefono: al ser opcionales se quedan a NULL

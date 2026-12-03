@@ -5,6 +5,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 
+/**
+ * Crea y borra las tablas de la base de datos.
+ * <p>
+ * Tablas: {@code cliente}, {@code ingrediente}, {@code producto} (con sus subtablas {@code pizza},
+ * {@code pasta} y {@code bebida}), {@code configuracion} (precio por tamaño),
+ * {@code producto_ingrediente}, {@code pedido} y {@code linea_pedido}.
+ */
 public final class EsquemaBaseDatos {
 
     // Direccion y telefono son opcionales (NULL); el resto, obligatorios. DNI y email no se pueden repetir
@@ -127,21 +134,39 @@ public final class EsquemaBaseDatos {
             "DROP TABLE IF EXISTS ingrediente",
             "DROP TABLE IF EXISTS cliente");
 
+    /**
+     * Clase de utilidades: no se crean objetos.
+     */
     private EsquemaBaseDatos() {
     }
 
-    // Crea las tablas que falten. Las que ya existen no se tocan (IF NOT EXISTS), asi no se pierden datos
+    /**
+     * Crea las tablas que falten. Las que ya existen no se tocan ({@code IF NOT EXISTS}),
+     * así no se pierden datos.
+     *
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     public static void crearTablas() throws SQLException {
         ejecutar(CREAR_TABLAS);
     }
 
-    // Deja la base de datos vacia: lo usan los tests para que cada uno empiece desde cero
+    /**
+     * Borra todas las tablas y las vuelve a crear vacías. Lo usan los tests para que cada uno
+     * empiece desde cero.
+     *
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     public static void borrarYCrearTablas() throws SQLException {
         ejecutar(BORRAR_TABLAS);
         crearTablas();
     }
 
-    // Sentencias fijas, sin datos del usuario: no hace falta PreparedStatement
+    /**
+     * Ejecuta las sentencias en orden. Son fijas, sin datos del usuario: no hace falta {@code PreparedStatement}.
+     *
+     * @param sentencias sentencias SQL a ejecutar
+     * @throws SQLException si falla el acceso a la base de datos
+     */
     private static void ejecutar(List<String> sentencias) throws SQLException {
         try (Connection conn = DatabaseConf.getConnection();
              Statement statement = conn.createStatement()) {

@@ -3,9 +3,20 @@ package org.pizzeria.model;
 import java.math.BigDecimal;
 import java.util.Locale;
 
-// non-sealed, igual que PagoConTarjeta: una subclase sigue siendo un pago en efectivo
+/**
+ * Pago en efectivo al recibir el pedido. Se guarda en la base de datos como {@code EFECTIVO}.
+ * <p>
+ * Es {@code non-sealed}, igual que {@link PagoConTarjeta}: una subclase sigue siendo un pago en efectivo.
+ */
 public non-sealed class PagoEnEfectivo implements Pagable{
 
+    /**
+     * Simula el cobro en efectivo mostrando el importe por consola,
+     * con formato de España (coma decimal: 17,00 €) en cualquier ordenador.
+     *
+     * @param cantidad importe a cobrar; tiene que ser mayor que 0
+     * @throws IllegalArgumentException si la cantidad es {@code null} o no es mayor que 0
+     */
     @Override
     public void pagar(BigDecimal cantidad) {
         if (cantidad == null || cantidad.signum() <= 0) {

@@ -34,6 +34,15 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * Tests de {@code ProductoController}: catálogo, alta, actualización y borrado de productos,
+ * sus ingredientes, la importación/exportación (CSV y JSON) y la igualdad por id.
+ * <p>
+ * Necesita MySQL en marcha con el esquema {@code pizzeria-jdbc} (ver {@code DatabaseConf}).
+ * Antes de cada test se borran y se vuelven a crear las tablas, así cada test empieza desde cero.
+ * Cada clase {@code @Nested} agrupa los tests de un método; el {@code @DisplayName} de cada test
+ * explica qué comprueba.
+ */
 class ProductoControllerTest {
 
     private ProductoController productoController;
